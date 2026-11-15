@@ -237,12 +237,12 @@ A fuller Strategy pattern for voting methods and a formal State object for elect
 `advanceFinalists(election)`:
 
 1. Count first-round votes.
-2. Select the top eight candidates.
-3. If the eighth-place score is tied, advance all tied candidates.
-4. If fewer than eight candidates exist, advance all available candidates.
+2. Select the top four candidates (`FINALIST_LIMIT = 4`).
+3. If the fourth-place score is tied, advance all tied candidates.
+4. If fewer than four candidates exist, advance all available candidates.
 5. Persist the `advanced` flag in a transaction.
 
-The two-round mode applies only when more than eight candidates are approved. With eight or fewer approved candidates the election uses a single voting round. The mode is recalculated while the election is unlocked and fixed once voting starts.
+The two-round mode applies only when more than eight candidates are approved. With eight or fewer approved candidates the election uses a single voting round. The finalist limit is separate from that trigger, so a two-round election always advances four candidates (plus any boundary tie). The mode is recalculated while the election is unlocked and fixed once voting starts.
 
 ### Result publishing
 

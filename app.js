@@ -906,7 +906,7 @@ function voting() {
     context === 'first'
       ? notice(
           `First round · ${list.length} candidates`,
-          'Choose one candidate from the names-only ballot. The top eight advance to the second round.'
+          'Choose one candidate from the names-only ballot. The top four advance to the second round.'
         )
       : '';
   const codeNotice =
@@ -1212,7 +1212,7 @@ function entryModeFields(d) {
 function roundSetupSummary() {
   return (
     '<div class="notice"><p><strong>Rounds are decided by approved candidates</strong>' +
-    'More than eight approved candidates: first round, then the top eight in a second round. ' +
+    'More than eight approved candidates: first round, then the top four in a second round. ' +
     'Eight or fewer: one voting round. The round is locked when voting starts.</p></div>'
   );
 }
@@ -1346,7 +1346,7 @@ function adminReview() {
   return (
     heading('Review application', election.title + ' · ' + candidate.name) +
     `<div class="tabs">${link('manage?election=' + election.slug, 'Overview')}${link('admin-nominations?election=' + election.slug, 'Nominations', 'selected')}${link('counting?election=' + election.slug, 'Counting & results')}${link('voter-roll?election=' + election.slug, 'Voter roll')}</div>` +
-    `<div class="candidate-intro-layout"><div class="panel"><div class="profile-head">${candidate.picture ? `<img class="intro-picture" src="${escapeHtml(candidate.picture)}" alt="${escapeHtml(candidate.name)}">` : `<div class="avatar">${escapeHtml(candidate.initials)}</div>`}<div><span class="eyebrow">Application ${candidate.id}</span><h2>${escapeHtml(candidate.name)}</h2><p>${escapeHtml(candidate.tag || '')}</p>${statusBadgeHtml}</div></div><dl class="facts mt"><div><dt>Member ID</dt><dd>${escapeHtml(candidate.memberId || '—')}</dd></div><div><dt>Submitted</dt><dd>${fmtDateTime(candidate.submittedAt || candidate.updatedAt)}</dd></div><div><dt>Applicant account</dt><dd>${escapeHtml(applicant?.username || applicant?.fullName || 'Administrator entry')}</dd></div><div><dt>Applicant email</dt><dd>${escapeHtml(applicant?.email || '—')}</dd></div></dl><h2 class="panel-title mt">Introduction / design philosophy</h2><p class="compact-copy">${escapeHtml(candidate.bio || 'Not provided.')}</p><h2 class="panel-title mt">Portfolio</h2><p class="compact-copy">${escapeHtml(candidate.portfolio || 'Not provided.')}</p><h2 class="panel-title mt">Election statement</h2><ol class="rules">${manifesto.map((item) => `<li>${escapeHtml(item)}</li>`).join('') || '<li>Not provided.</li>'}</ol>${contactRows ? `<h2 class="panel-title mt">Contacts</h2><dl class="facts">${contactRows}</dl>` : ''}</div><aside class="candidate-preview-panel"><div class="eyebrow">Administrator decision</div><form data-form="review" data-id="${candidate.id}" data-updated-at="${escapeHtml(candidate.updatedAt || '')}"><div class="formgrid">${area('Review note', 'reviewNote', candidate.reviewNote || '', 'Stored with the decision and shown to the applicant when changes are requested or the application is rejected.')}</div><div class="actions"><button class="btn" type="button" data-action="nomination-status" data-id="${candidate.id}" data-status="approved">Approve</button><button class="btn secondary" type="button" data-action="nomination-status" data-id="${candidate.id}" data-status="pending">Return for changes</button><button class="btn secondary" type="button" data-action="nomination-status" data-id="${candidate.id}" data-status="rejected">Reject</button></div></form>${notice('Round rule', 'Approved candidates determine the round: more than eight means a first round and a top-eight second round; otherwise one round.')}</aside></div>`
+    `<div class="candidate-intro-layout"><div class="panel"><div class="profile-head">${candidate.picture ? `<img class="intro-picture" src="${escapeHtml(candidate.picture)}" alt="${escapeHtml(candidate.name)}">` : `<div class="avatar">${escapeHtml(candidate.initials)}</div>`}<div><span class="eyebrow">Application ${candidate.id}</span><h2>${escapeHtml(candidate.name)}</h2><p>${escapeHtml(candidate.tag || '')}</p>${statusBadgeHtml}</div></div><dl class="facts mt"><div><dt>Member ID</dt><dd>${escapeHtml(candidate.memberId || '—')}</dd></div><div><dt>Submitted</dt><dd>${fmtDateTime(candidate.submittedAt || candidate.updatedAt)}</dd></div><div><dt>Applicant account</dt><dd>${escapeHtml(applicant?.username || applicant?.fullName || 'Administrator entry')}</dd></div><div><dt>Applicant email</dt><dd>${escapeHtml(applicant?.email || '—')}</dd></div></dl><h2 class="panel-title mt">Introduction / design philosophy</h2><p class="compact-copy">${escapeHtml(candidate.bio || 'Not provided.')}</p><h2 class="panel-title mt">Portfolio</h2><p class="compact-copy">${escapeHtml(candidate.portfolio || 'Not provided.')}</p><h2 class="panel-title mt">Election statement</h2><ol class="rules">${manifesto.map((item) => `<li>${escapeHtml(item)}</li>`).join('') || '<li>Not provided.</li>'}</ol>${contactRows ? `<h2 class="panel-title mt">Contacts</h2><dl class="facts">${contactRows}</dl>` : ''}</div><aside class="candidate-preview-panel"><div class="eyebrow">Administrator decision</div><form data-form="review" data-id="${candidate.id}" data-updated-at="${escapeHtml(candidate.updatedAt || '')}"><div class="formgrid">${area('Review note', 'reviewNote', candidate.reviewNote || '', 'Stored with the decision and shown to the applicant when changes are requested or the application is rejected.')}</div><div class="actions"><button class="btn" type="button" data-action="nomination-status" data-id="${candidate.id}" data-status="approved">Approve</button><button class="btn secondary" type="button" data-action="nomination-status" data-id="${candidate.id}" data-status="pending">Return for changes</button><button class="btn secondary" type="button" data-action="nomination-status" data-id="${candidate.id}" data-status="rejected">Reject</button></div></form>${notice('Round rule', 'Approved candidates determine the round: more than eight means a first round and a top-four second round; otherwise one round.')}</aside></div>`
   );
 }
 
@@ -1504,7 +1504,7 @@ function upcomingDetail(id) {
     election.roundMode === 'two'
       ? notice(
           'Two voting rounds',
-          'More than eight candidates take part in the first round. The top eight proceed to the second round.'
+          'More than eight candidates take part in the first round. The top four proceed to the second round.'
         ) +
         '<div class="actions">' +
         btn('vote?round=1', 'View first-round layout', true) +

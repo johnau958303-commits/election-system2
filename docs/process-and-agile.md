@@ -57,7 +57,7 @@ For a solo or small-team version, one person can hold multiple roles, but the re
 | Must | Nomination workflow | One nomination per student; edit before deadline; admin review |
 | Must | Vote casting | Eligible voter, open window, approved candidate, one vote per round |
 | Must | Counting and publishing | Turnout, tie detection, frozen snapshot, hidden before publication |
-| Must | Two-round support | Top eight advance; second-round vote restricted |
+| Must | Two-round support | Top four advance; second-round vote restricted |
 | Must | Role-based access | Students cannot access administrator APIs |
 | Should | Multi-seat publishing | Elected count respects seats; boundary tie reported |
 | Should | Stage transition validation | Invalid lifecycle jumps rejected |

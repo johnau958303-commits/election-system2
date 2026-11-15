@@ -87,7 +87,7 @@ Out of scope: national or statutory elections, paper-ballot reconciliation, biom
 | FR-16 | A voter shall cast at most one vote per election round, enforced by a database constraint. A one-time code may be used once per round by the same bound account. | Must |
 | FR-16a | An administrator shall import a voter roll by CSV, resend or revoke codes, and never see plaintext codes. | Must |
 | FR-17 | A vote shall be accepted only during the configured round window and only for an approved candidate. | Must |
-| FR-18 | A two-round election applies when more than eight candidates are approved; in the second round a vote shall be accepted only for one of the top eight advanced candidates. | Must |
+| FR-18 | A two-round election applies when more than eight candidates are approved; in the second round a vote shall be accepted only for one of the top four advanced candidates. | Must |
 | FR-19 | The system shall count accepted votes, calculate turnout, and detect ties. | Must |
 | FR-20 | An administrator shall publish results only after voting is closed. | Must |
 | FR-21 | Publishing shall freeze result entries and prevent later vote changes from altering the published result. | Must |
@@ -124,7 +124,7 @@ Out of scope: national or statutory elections, paper-ballot reconciliation, biom
 
 1. A voter may vote once per election round.
 2. Only approved candidates appear on the ballot.
-3. A candidate must be advanced to appear in the second round; the second round advances the top eight.
+3. A candidate must be advanced to appear in the second round; the second round advances the top four.
 4. Results remain hidden until publication.
 5. The number of elected candidates must not exceed the configured seats; a tie at the seat boundary is reported rather than broken arbitrarily.
 6. Administrator actions require an administrator session; administrator accounts cannot apply as candidates or vote.
@@ -172,7 +172,7 @@ Out of scope: national or statutory elections, paper-ballot reconciliation, biom
 
 - **Actor:** Administrator
 - **Precondition:** Two-round election in the first round.
-- **Main flow:** Change the stage to Second round; the system advances the top eight, including boundary ties.
+- **Main flow:** Change the stage to Second round; the system advances the top four, including boundary ties.
 - **Alternate flow:** Eight or fewer approved candidates, or an invalid stage transition, is rejected.
 
 ## 9. Requirements validation checklist
@@ -196,7 +196,7 @@ Out of scope: national or statutory elections, paper-ballot reconciliation, biom
 | FR-13 | API 4, 12 | Approval, return-for-changes and review notes |
 | FR-14 | API 29; unit `validatePicture` | Image format, size and markup-injection checks |
 | FR-15, FR-16, FR-16a | API 5, 15, 22, 26 | Eligibility, duplicate prevention, roll binding, resend/revoke, roll clearing |
-| FR-17, FR-18 | API 5, 7, 16 | Windows, approved candidates, top-eight advancement |
+| FR-17, FR-18 | API 5, 7, 16 | Windows, approved candidates, top-four advancement |
 | FR-19 | API 6, 17 | Counting, ties, zero-vote seats |
 | FR-20, FR-21, FR-23 | API 6, 18 | Publication gating, frozen results, round consistency |
 | FR-22 | API 8 | Multi-seat publishing |

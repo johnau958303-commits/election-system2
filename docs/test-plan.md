@@ -78,7 +78,7 @@ npm run test:coverage
 | T-04 | Nomination submission, deadline editing, approval | FR-11, FR-12, FR-13 |
 | T-05 | One vote, duplicates, ineligible voters, closed periods | FR-15, FR-16, FR-17 |
 | T-06 | Counting, ties, and publishing | FR-19, FR-20, FR-21, FR-23 |
-| T-07 | Two-round advancement (top eight) and round restrictions | FR-18, UC-06 |
+| T-07 | Two-round advancement (top four) and round restrictions | FR-18, UC-06 |
 | T-08 | Multi-seat publishing elects the requested number | FR-22 |
 | T-09 | Invalid stage transitions are rejected | FR-24 |
 | T-10 | Data is stored in SQLite on disk | NFR-04, NFR-09 |

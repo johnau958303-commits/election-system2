@@ -13,7 +13,7 @@ The server is Node.js + Express 5, persistence is SQLite through the built-in `n
 - Candidate nominations with portfolio, member-ID, and photo fields
 - Administrator review console with approve, reject, return-for-changes, and notes
 - Administrator-entered candidates
-- Single-round and two-round elections, decided by the number of approved candidates (more than eight uses two rounds)
+- Single-round and two-round elections, decided by the number of approved candidates (more than eight uses two rounds, with the top four advancing)
 - Per-election open voting or a voter roll with emailed one-time codes
 - One-time codes bind to the matching account, work once per round, and can be resent or revoked
 - One vote per eligible voter per round, enforced by a database constraint

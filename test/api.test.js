@@ -409,7 +409,7 @@ test('6. counting, ties and publishing are calculated from accepted votes', asyn
   assert.ok(results.data.results.entries.every((entry) => entry.outcome === 'tied'));
 });
 
-test('7. two-round elections advance eight finalists and restrict round voting', async () => {
+test('7. two-round elections advance four finalists and restrict round voting', async () => {
   const election = await createElection({
     electionTitle: 'Two Round Election',
     stage: 'Nominations open',
@@ -456,7 +456,7 @@ test('7. two-round elections advance eight finalists and restrict round voting',
 
   const secondRound = await request(`/api/elections/${election.slug}/candidates?round=2`);
   assert.equal(secondRound.status, 200);
-  assert.equal(secondRound.data.candidates.length, 8);
+  assert.equal(secondRound.data.candidates.length, 4);
 
   const secondStatus = await request(`/api/status?election=${election.slug}`, { cookie: voter1Cookie });
   assert.equal(secondStatus.status, 200);
@@ -899,7 +899,7 @@ test('16. second-round counts include only advanced finalists', async () => {
   });
   assert.equal(count.status, 200);
   assert.equal(count.data.round, 2);
-  assert.equal(count.data.count.candidates.length, 8);
+  assert.equal(count.data.count.candidates.length, 4);
 });
 
 test('17. zero-vote candidates are not elected when seats exceed votes', async () => {

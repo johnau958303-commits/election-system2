@@ -29,7 +29,9 @@ const {
   validatePicture
 } = require('../helpers');
 
-const FINALIST_LIMIT = ROUND_THRESHOLD;
+// Two rounds are used when more than eight candidates are approved, but only
+// the top four first-round candidates advance to the second round.
+const FINALIST_LIMIT = 4;
 
 const router = express.Router();
 router.use(requireAdmin);

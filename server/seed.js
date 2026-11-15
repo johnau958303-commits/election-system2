@@ -179,7 +179,7 @@ function seedIfEmpty(db = getDb()) {
     slug: 'arts',
     title: 'Arts Club Representative Election 2026',
     description:
-      'Choose a student representative for the Arts Club. The first round uses a names-only ballot; the top eight candidates advance to the second round.',
+      'Choose a student representative for the Arts Club. The first round uses a names-only ballot; the top four candidates advance to the second round.',
     nomination_open: hktIso(-25),
     nomination_close: hktIso(-15, 18),
     voting_open: hktIso(-1),
@@ -294,7 +294,7 @@ function seedIfEmpty(db = getDb()) {
 
   const artsCandidates = [...DEMO_CANDIDATES, ...EXTRA_CANDIDATES];
   const artsCandidateIds = artsCandidates.map((candidate, index) =>
-    addCandidate(artsId, candidate, { advanced: index < 8 })
+    addCandidate(artsId, candidate, { advanced: index < 4 })
   );
 
   const activitiesCandidateIds = DEMO_CANDIDATES.map((candidate) =>
