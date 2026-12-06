@@ -45,11 +45,16 @@ Open <http://localhost:3000>.
 
 The database is created automatically at `data/election.db` when the app starts. In development, an empty database is seeded with demonstration elections. Use `npm run reset` to rebuild it.
 
-### Demo account
+### Demo accounts
 
-| Username | Password | Role |
-|---|---|---|
-| `admin` | `Admin1234!` | Administrator |
+Demo accounts are created automatically in development when the database is seeded (`NODE_ENV` is not `production` and `AUTO_SEED` is not `false`).
+
+| Username | Password | Role | Email |
+|---|---|---|---|
+| `admin` | `Admin1234!` | Administrator | `admin@school.example` |
+| `student` | `Student1234!` | Student voter | `student@school.example` |
+
+Administrators cannot vote or apply as candidates. These passwords are public: change them before any real use, or set `NODE_ENV=production` to skip demo seeding.
 
 After voters enter their details and select **Create account**, the website opens a code-only verification screen. The server emails a six-digit code **and** prints a line such as `Verification Code : 123456 (student@example.com)` in the terminal for local demos. The account is created only after the correct code is entered. Codes are single-use, allow five attempts, and expire after 24 hours or a server restart. Rate limits apply: one request per email per minute, five code emails per hour, and 30 registrations per IP per hour. Keep the terminal output private. Demo elections use open voting by default. Administrators can switch an election to voter-roll mode and import a CSV with `external_id,full_name,email`; only accounts using those email addresses may vote.
 
@@ -97,6 +102,12 @@ Google login requires a fixed HTTPS origin. Temporary Cloudflare Quick Tunnel UR
 
 Google accounts must have a verified email address. An existing local account with the same verified email is linked; an unverified local account is linked and its local password is reset.
 
+## Share a temporary public link
+
+`start-public.cmd` starts the server and a Cloudflare Quick Tunnel, prints a `https://<random>.trycloudflare.com` URL, and copies it to the clipboard. `stop-public.cmd` stops both. Server and tunnel logs go to `%LOCALAPPDATA%\ElectionSystem\logs\`.
+
+Quick Tunnel URLs are temporary and are not suitable for Google Sign-In, which requires a fixed HTTPS origin. Keep the terminal output private because it also contains verification codes when email delivery is not configured.
+
 ## Scripts
 
 | Command | Purpose |
@@ -117,7 +128,7 @@ Google accounts must have a verified email address. An existing local account wi
 | `PORT` | `3000` | HTTP port |
 | `HOST` | `0.0.0.0` | Bind address |
 | `DB_PATH` | `data/election.db` | SQLite database file |
-| `NODE_ENV` | unset | Set to `production` to disable auto-seeding and demo logging |
+| `NODE_ENV` | unset | `production` disables auto-seeding, forces `Secure` cookies and HSTS, and requires a code secret |
 | `DEMO_MODE` | `false` | Enables the administrator demo endpoint and button |
 | `AUTO_SEED` | unset | Set to `false` to disable automatic seeding in development |
 | `TRUST_PROXY` | unset | Trusted proxy hops or Express trust value, e.g. `1` behind a tunnel |
@@ -131,8 +142,10 @@ Google accounts must have a verified email address. An existing local account wi
 | `SMTP_HOST` / `SMTP_PORT` / `SMTP_SECURE` | `587` / `false` | Optional SMTP server host, port, and TLS flag |
 | `SMTP_USER` / `SMTP_PASS` / `SMTP_SERVICE` | unset | SMTP credentials and optional nodemailer service name, e.g. `gmail` |
 | `RESEND_API_KEY` | unset | Optional Resend API key |
-| `VOTER_CODE_SECRET` | dev fallback | Reserved secret for code hashing; required in production for backward compatibility |
-| `EMAIL_CODE_SECRET` | falls back | Optional separate secret for verification code hashes |
+| `EMAIL_CODE_SECRET` | falls back | Secret used to hash signup codes; falls back to `VOTER_CODE_SECRET`, then `SESSION_SECRET`. One of the three is required in production |
+| `VOTER_CODE_SECRET` | unset | Legacy fallback secret, also used by the voter-code helper that only the unit tests exercise |
+| `SESSION_SECRET` | unset | Alternative fallback secret for signup-code hashing |
+| `DISABLE_RATE_LIMIT` | `false` | Set to `true` to disable the in-memory rate limits (used by tests) |
 
 ## Voter rolls (email allowlist)
 
@@ -152,12 +165,15 @@ Open elections do not use the roll. Any verified voter account may vote once per
 |-- app.js                  Browser SPA: routing, pages, API calls, events
 |-- index.html              Page shell, layout, and CSS
 |-- server.js               HTTP entry point
+|-- .env.example            Email and server settings template
+|-- start-public.cmd/.ps1   Start the app and a Cloudflare Quick Tunnel
+|-- stop-public.cmd/.ps1    Stop the tunnel and the server
 |-- server/
 |   |-- app.js              Express app, middleware, router mounting
 |   |-- auth.js             Password hashing, sessions, guards, origin check
 |   |-- google.js           Google OAuth client, PKCE and account linking
 |   |-- mailer.js           Email delivery (SMTP, Resend) with console/test fallback
-|   |-- voter-codes.js      Reserved code helpers (not used for voting)
+|   |-- voter-codes.js      Reserved helpers; only exercised by the unit tests
 |   |-- db.js               SQLite schema, connections, time helpers, transactions
 |   |-- helpers.js          Serialization, eligibility, counting, status logic
 |   |-- seed.js             Demo data and database rebuild
@@ -203,7 +219,7 @@ The suite covers two-step signup with valid, invalid, missing and reused codes, 
 This project is suitable for coursework and controlled demonstrations. Before using it for a real election:
 
 - Set `NODE_ENV=production`. The server refuses to start if `DEMO_MODE=true` in production.
-- Set a long random `VOTER_CODE_SECRET` (and optionally `EMAIL_CODE_SECRET`), `RESEND_API_KEY`, `MAIL_FROM`, and Google OAuth variables.
+- Set `NODE_ENV=production` and a long random `EMAIL_CODE_SECRET` (or `SESSION_SECRET`). Configure `EMAIL_MODE` plus either Gmail SMTP or Resend, and the Google OAuth variables if used.
 - Serve the app over HTTPS and set `TRUST_PROXY=1` when it runs behind a trusted reverse proxy or tunnel.
 - The in-memory rate limits (login, registration, verification, nominations) are per process; use a shared limiter if running multiple instances.
 - Pending signups and their codes are held in memory: a server restart invalidates every unfinished registration. Use a database or Redis if multi-instance deployments are needed.
@@ -217,7 +233,7 @@ This project is suitable for coursework and controlled demonstrations. Before us
 
 ## Deployment
 
-Google OAuth requires a fixed HTTPS callback URL. Use a named Cloudflare Tunnel or another stable deployment; temporary Quick Tunnel URLs are not suitable for Google Sign-In. Set `PUBLIC_BASE_URL` (or `GOOGLE_REDIRECT_URI`) to the fixed HTTPS origin and register `/api/auth/google/callback` in Google Cloud. Set `NODE_ENV=production`, provide a persistent disk for `data/election.db`, and set `TRUST_PROXY=1` if a tunnel or reverse proxy terminates TLS. Use `/api/health` for readiness checks and `npm run backup` for snapshots. Run `npm run seed` once if an empty database is acceptable. See [docs/operations.md](docs/operations.md) for the runbook.
+Google OAuth requires a fixed HTTPS callback URL. Use a named Cloudflare Tunnel or another stable deployment; temporary Quick Tunnel URLs are not suitable for Google Sign-In. Set `PUBLIC_BASE_URL` (or `GOOGLE_REDIRECT_URI`) to the fixed HTTPS origin and register `/api/auth/google/callback` in Google Cloud. Set `NODE_ENV=production`, provide a persistent disk for `data/election.db`, and set `TRUST_PROXY=1` if a tunnel or reverse proxy terminates TLS. Configure `EMAIL_MODE` and the matching SMTP or Resend credentials so verification codes reach users by email. Use `/api/health` for readiness checks and `npm run backup` for snapshots. Run `npm run seed` once if an empty database is acceptable. See [docs/operations.md](docs/operations.md) for the runbook.
 
 ## Documentation
 
