@@ -26,6 +26,8 @@ const {
   generateVoterCode,
   hashVoterCode
 } = require('../server/voter-codes');
+const { loadEnv } = require('../server/env');
+const { deliveryMode, resolveSmtpConfig } = require('../server/mailer');
 
 test('production refuses to start with DEMO_MODE enabled', () => {
   const result = spawnSync(process.execPath, ['-e', "require('./server/app').createApp()"], {
@@ -177,4 +179,79 @@ test('voter codes are normalized, formatted and hashed consistently', () => {
   assert.equal(normalizeCode(' abcd-ef23 '), 'ABCDEF23');
   assert.equal(hashVoterCode('abcd-ef23'), hashVoterCode('ABCD EF23'));
   assert.notEqual(hashVoterCode('abcd-ef23'), hashVoterCode('abcd-ef24'));
+});
+
+test('loadEnv parses BOM-prefixed .env files without overwriting existing env vars', () => {
+  const fs = require('node:fs');
+  const os = require('node:os');
+  const tempEnv = path.join(os.tmpdir(), `emvs-env-${Date.now()}-${Math.random().toString(16).slice(2)}.env`);
+  const prevA = process.env.EMVS_TEST_ENV_A;
+  const prevB = process.env.EMVS_TEST_ENV_B;
+  process.env.EMVS_TEST_ENV_B = 'keep-existing';
+  delete process.env.EMVS_TEST_ENV_A;
+  try {
+    fs.writeFileSync(tempEnv, '\uFEFFEMVS_TEST_ENV_A=loaded-value\nEMVS_TEST_ENV_B=ignored-value\n', 'utf8');
+    const loaded = loadEnv({ envPath: tempEnv, force: true });
+    assert.equal(loaded, true);
+    assert.equal(process.env.EMVS_TEST_ENV_A, 'loaded-value');
+    assert.equal(process.env.EMVS_TEST_ENV_B, 'keep-existing');
+  } finally {
+    if (prevA === undefined) delete process.env.EMVS_TEST_ENV_A;
+    else process.env.EMVS_TEST_ENV_A = prevA;
+    if (prevB === undefined) delete process.env.EMVS_TEST_ENV_B;
+    else process.env.EMVS_TEST_ENV_B = prevB;
+    fs.rmSync(tempEnv, { force: true });
+  }
+});
+
+test('mailer detects smtp mode and resolves Gmail/SMTP transport options', () => {
+  const keys = [
+    'NODE_ENV',
+    'EMAIL_MODE',
+    'SMTP_HOST',
+    'SMTP_PORT',
+    'SMTP_SECURE',
+    'SMTP_USER',
+    'SMTP_PASS',
+    'SMTP_SERVICE',
+    'MAIL_FROM',
+    'RESEND_API_KEY'
+  ];
+  const saved = Object.fromEntries(keys.map((k) => [k, process.env[k]]));
+  try {
+    for (const k of keys) delete process.env[k];
+    assert.equal(deliveryMode(), 'console');
+
+    process.env.SMTP_USER = 'sender@gmail.com';
+    process.env.SMTP_PASS = 'abcd efgh ijkl mnop';
+    assert.equal(deliveryMode(), 'smtp');
+
+    const gmail = resolveSmtpConfig();
+    assert.equal(gmail.from, 'Election System <sender@gmail.com>');
+    assert.equal(gmail.transportOptions.host, 'smtp.gmail.com');
+    assert.equal(gmail.transportOptions.port, 587);
+    assert.equal(gmail.transportOptions.secure, false);
+    assert.deepEqual(gmail.transportOptions.auth, {
+      user: 'sender@gmail.com',
+      pass: 'abcd efgh ijkl mnop'
+    });
+
+    process.env.EMAIL_MODE = 'smtp';
+    process.env.SMTP_HOST = 'smtp.example.org';
+    process.env.SMTP_PORT = '465';
+    process.env.MAIL_FROM = 'Elections <vote@example.org>';
+    const custom = resolveSmtpConfig();
+    assert.equal(custom.from, 'Elections <vote@example.org>');
+    assert.equal(custom.transportOptions.host, 'smtp.example.org');
+    assert.equal(custom.transportOptions.port, 465);
+    assert.equal(custom.transportOptions.secure, true);
+
+    delete process.env.SMTP_PASS;
+    assert.throws(() => resolveSmtpConfig(), /SMTP_PASS/);
+  } finally {
+    for (const k of keys) {
+      if (saved[k] === undefined) delete process.env[k];
+      else process.env[k] = saved[k];
+    }
+  }
 });

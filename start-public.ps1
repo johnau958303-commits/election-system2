@@ -54,31 +54,42 @@ $serverProcess = $null
 $tunnelProcess = $null
 
 try {
-  if (Test-AppHealth) {
-    Write-Host 'Using the election server already running on port ' + $port + '.' -ForegroundColor Green
-  } else {
-    Write-Host 'Starting the election server...' -ForegroundColor Cyan
-    $serverOut = Join-Path $logDir 'server.out.log'
-    $serverErr = Join-Path $logDir 'server.err.log'
-    Remove-Item -LiteralPath $serverOut, $serverErr -Force -ErrorAction SilentlyContinue
-    $serverProcess = Start-Process -FilePath (Get-Command node).Source `
-      -ArgumentList @('--no-warnings', 'server.js') `
-      -WorkingDirectory $root `
-      -RedirectStandardOutput $serverOut `
-      -RedirectStandardError $serverErr `
-      -WindowStyle Hidden `
-      -PassThru
+  # Terminate any old node process on port $port to guarantee latest code is running
+  $existingConns = Get-NetTCPConnection -LocalPort $port -State Listen -ErrorAction SilentlyContinue
+  if ($existingConns) {
+    foreach ($conn in $existingConns) {
+      if ($conn.OwningProcess -gt 0) {
+        $staleNode = Get-Process -Id $conn.OwningProcess -ErrorAction SilentlyContinue
+        if ($staleNode -and $staleNode.ProcessName -eq 'node') {
+          Write-Host "Stopping previous node process $($staleNode.Id) on port $port to reload updated code..." -ForegroundColor Yellow
+          Stop-Process -Id $staleNode.Id -Force -ErrorAction SilentlyContinue
+        }
+      }
+    }
+    Start-Sleep -Milliseconds 600
+  }
 
-    for ($i = 0; $i -lt 40; $i++) {
-      Start-Sleep -Milliseconds 500
-      if ($serverProcess.HasExited) { break }
-      if (Test-AppHealth) { break }
-    }
-    if (-not (Test-AppHealth)) {
-      Show-LogTail $serverOut
-      Show-LogTail $serverErr
-      throw "The election server did not start. Check whether port $port is already in use."
-    }
+  Write-Host 'Starting the election server...' -ForegroundColor Cyan
+  $serverOut = Join-Path $logDir 'server.out.log'
+  $serverErr = Join-Path $logDir 'server.err.log'
+  Remove-Item -LiteralPath $serverOut, $serverErr -Force -ErrorAction SilentlyContinue
+  $serverProcess = Start-Process -FilePath (Get-Command node).Source `
+    -ArgumentList @('--no-warnings', 'server.js') `
+    -WorkingDirectory $root `
+    -RedirectStandardOutput $serverOut `
+    -RedirectStandardError $serverErr `
+    -WindowStyle Hidden `
+    -PassThru
+
+  for ($i = 0; $i -lt 40; $i++) {
+    Start-Sleep -Milliseconds 500
+    if ($serverProcess.HasExited) { break }
+    if (Test-AppHealth) { break }
+  }
+  if (-not (Test-AppHealth)) {
+    Show-LogTail $serverOut
+    Show-LogTail $serverErr
+    throw "The election server did not start. Check whether port $port is already in use."
   }
 
   Write-Host 'Opening the public Cloudflare tunnel...' -ForegroundColor Cyan
@@ -130,8 +141,9 @@ try {
   Write-Host $publicUrl -ForegroundColor Yellow
   Write-Host ''
   Write-Host 'The link has been copied to your clipboard.' -ForegroundColor Green
-  Write-Host 'Voters: register on the site and verify your email.'
-  Write-Host 'Admin login: admin / Admin1234!'
+  Write-Host 'Demo accounts:' -ForegroundColor Cyan
+  Write-Host '  Administrator: admin   / Admin1234!' -ForegroundColor Cyan
+  Write-Host '  Student Voter: student / Student1234!' -ForegroundColor Cyan
   Write-Host ''
   Write-Host 'Cloudflare may take up to a minute to activate the link. Refresh it shortly.' -ForegroundColor DarkGray
   Write-Host 'Keep this window open. Press Ctrl+C to stop sharing.' -ForegroundColor Cyan

@@ -196,6 +196,8 @@ function migrateSchema(database) {
       console.warn(`Could not create database index: ${error.message}`);
     }
   }
+  database.exec('UPDATE users SET email_verified = 1 WHERE email_verified = 0');
+  database.exec('DELETE FROM email_verifications');
 }
 
 function initDb() {

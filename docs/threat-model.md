@@ -6,8 +6,8 @@ Scope: the voter-facing site, the administrator console and the JSON API exposed
 
 - Ballots in `votes` (voter identity and choice)
 - Published result snapshots in `result_entries`
-- Voter-roll entries, one-time codes and email status
-- Account credentials, sessions and email verification state
+- Voter-roll entries and usage timestamps
+- Account credentials, sessions and email-address state
 - Election configuration and candidate data
 - Audit log entries
 
@@ -19,7 +19,7 @@ Scope: the voter-facing site, the administrator console and the JSON API exposed
 | Verified voter | Authenticated; may vote once per round and manage their nomination |
 | Administrator | Authenticated; may configure elections, review candidates and publish results |
 | Reverse proxy / tunnel | Trusted only when `TRUST_PROXY` is configured |
-| Email provider (Resend) | External processor for addresses and one-time codes |
+| Email provider (optional) | External processor for addresses if mail delivery is enabled |
 | Google identity provider | External identity source for Google Sign-In |
 
 ## Key threats and mitigations
@@ -30,9 +30,9 @@ Scope: the voter-facing site, the administrator console and the JSON API exposed
 | Candidate picture URL injection | Script execution in the ballot page | URLs are parsed and canonicalised; quotes/control characters are rejected; frontend escapes attributes |
 | CSRF against state-changing APIs | Unauthorised vote or admin action | JSON-only bodies, `SameSite=Lax` cookies, Origin/Host check on non-GET requests |
 | Credential stuffing / brute force | Account takeover | scrypt hashes, generic login errors, per-IP/username throttle |
-| Email bombing and account spam | Provider abuse, denial of service | Per-IP limits on registration and verification resends; per-account cooldown |
+| Account spam | Provider abuse, denial of service | Per-IP limits on registration |
 | Verification-code brute force | Account takeover | HMAC-SHA256 hashes with a server secret, 15-minute TTL, 5 attempts per code |
-| Voter code sharing | Ballot stuffing | Code binds to the first matching account, works once per round, can be revoked |
+| Voter roll tampering | Ballot stuffing | Only listed email addresses may vote, one vote per round, entries can be removed |
 | Duplicate voting | Incorrect result | `UNIQUE (election_id, round, voter_id)` database constraint |
 | Round or stage bypass | Invalid result | Server-side transition table, round-mode lock, publish guards |
 | Published results tampering | Loss of trust | Result entries are written in a transaction; every stage change is audit-logged |
@@ -54,8 +54,8 @@ Scope: the voter-facing site, the administrator console and the JSON API exposed
 
 - Attempt HTML/attribute injection through every candidate text and URL field.
 - Send cross-origin POST requests with and without cookies.
-- Replay expired sessions, malformed cookies and invalid verification codes.
+- Replay expired sessions, malformed cookies and outlier registration payloads.
 - Verify non-admin access to every `/api/admin/*` route.
-- Confirm registration, resend and login limits trip under sustained requests.
+- Confirm registration and login limits trip under sustained requests.
 - Inspect response headers for CSP, HSTS, `X-Content-Type-Options`, frame protection and `Cache-Control: no-store`.
 - Restore a backup into a clean directory and verify results and audit history.

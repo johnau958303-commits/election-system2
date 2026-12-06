@@ -27,5 +27,19 @@ foreach ($entry in @(
   }
 }
 
+$port = if ($env:PORT) { [int]$env:PORT } else { 3000 }
+$connections = Get-NetTCPConnection -LocalPort $port -State Listen -ErrorAction SilentlyContinue
+if ($connections) {
+  foreach ($conn in $connections) {
+    if ($conn.OwningProcess -gt 0) {
+      $nodeProc = Get-Process -Id $conn.OwningProcess -ErrorAction SilentlyContinue
+      if ($nodeProc -and $nodeProc.ProcessName -eq 'node') {
+        Stop-Process -Id $nodeProc.Id -Force -ErrorAction SilentlyContinue
+        Write-Host "Stopped node process $($nodeProc.Id) on port $port." -ForegroundColor Green
+      }
+    }
+  }
+}
+
 Remove-Item -LiteralPath $pidFile -Force -ErrorAction SilentlyContinue
 Write-Host 'Public sharing has stopped.' -ForegroundColor Green

@@ -7,7 +7,6 @@ This runbook covers deployment, health checks, backups and routine maintenance.
 - Node.js 22.13 or newer (Node.js 24 is used in CI)
 - A persistent directory for `data/election.db` (plus SQLite WAL sidecars)
 - An HTTPS reverse proxy or tunnel for production
-- Optional: Resend account and a verified sender for email delivery
 - Optional: Google OAuth client for Google Sign-In
 
 ## Environment
@@ -22,7 +21,7 @@ $env:PUBLIC_BASE_URL = 'https://elections.example.org'
 $env:TRUST_PROXY = '1'
 ```
 
-Add `EMAIL_MODE=resend`, `RESEND_API_KEY` and `MAIL_FROM` for real email. Add the Google variables for Google Sign-In. Never enable `DEMO_MODE` in production; the server refuses to start if both are set.
+No email provider is required: registration activates accounts immediately and voter-roll elections use an email allowlist. Add the Google variables for Google Sign-In. Never enable `DEMO_MODE` in production; the server refuses to start if both are set.
 
 ## Start and stop
 
@@ -65,7 +64,7 @@ Store snapshots off-host and encrypted. Retain at least one snapshot from before
 
 ## Routine maintenance
 
-- Before an election: verify `/api/health`, take a backup, confirm email delivery, and test one voter-roll code end to end.
+- Before an election: verify `/api/health`, take a backup, and test one voter-roll voter end to end.
 - During an election: monitor disk space and the application log. Rate limits are in memory; restarting clears them.
 - After an election: export the audit log and final results, take a backup, and restrict access to the database file.
 - Weekly: review dependency update pull requests from Dependabot and run `npm test`.
@@ -77,12 +76,11 @@ Store snapshots off-host and encrypted. Retain at least one snapshot from before
 | Login | 10 attempts per 10 minutes per IP and username |
 | Registration | 30 per hour per IP |
 | Email verification | 30 per 15 minutes per IP |
-| Resend verification | 10 per hour per IP |
 | Nomination submit/edit | 30 per 10 minutes per IP and user |
 
 Set `DISABLE_RATE_LIMIT=true` only for load tests. Limits are not shared between processes; run a single instance or put a shared limiter in front of multiple instances.
 
-Changing `EMAIL_CODE_SECRET`, `VOTER_CODE_SECRET` or `SESSION_SECRET` invalidates outstanding verification codes and voter codes. Rotate secrets between elections and ask affected users to request new codes.
+Changing `EMAIL_CODE_SECRET`, `VOTER_CODE_SECRET` or `SESSION_SECRET` signs out sessions and invalidates any legacy hashes. Rotate secrets between elections.
 
 ## Troubleshooting
 
@@ -91,5 +89,5 @@ Changing `EMAIL_CODE_SECRET`, `VOTER_CODE_SECRET` or `SESSION_SECRET` invalidate
 | Server exits at startup | `NODE_ENV=production` without `VOTER_CODE_SECRET`/`SESSION_SECRET`, or `DEMO_MODE=true` in production |
 | Health returns 503 | Database path permissions, disk space, or a locked database file |
 | Login cookie is not stored | HTTPS termination and `TRUST_PROXY`; the session cookie is `Secure` in production |
-| Emails are not delivered | `EMAIL_MODE`, `RESEND_API_KEY`, `MAIL_FROM`, and the request timeout log entry |
+| Emails are not delivered | Not applicable: the current flows send no email |
 | Audit page is empty | No administrator actions have been recorded for that election yet |

@@ -200,7 +200,8 @@ router.get('/status', requireAuth, (req, res) => {
     election,
     status,
     reason,
-    requiresVoterCode: electionRow.voter_mode === 'roll',
+    onVoterRoll: electionRow.voter_mode === 'roll' ? Boolean(rollEntry) : true,
+    requiresVoterCode: false,
     myVote: vote
       ? {
           reference: `VOTE-${String(vote.id).padStart(6, '0')}`,

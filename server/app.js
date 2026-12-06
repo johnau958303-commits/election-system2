@@ -3,7 +3,7 @@
 const path = require('node:path');
 const express = require('express');
 const { initDb, getDb } = require('./db');
-const { seedIfEmpty } = require('./seed');
+const { seedIfEmpty, ensureDemoAccounts } = require('./seed');
 const { attachUser, originCheck } = require('./auth');
 
 function createApp() {
@@ -13,6 +13,7 @@ function createApp() {
   initDb();
   if (process.env.NODE_ENV !== 'production' && process.env.AUTO_SEED !== 'false') {
     seedIfEmpty(getDb());
+    ensureDemoAccounts(getDb());
   }
 
   const app = express();

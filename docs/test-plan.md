@@ -13,11 +13,11 @@ Testing can show the presence of defects, not their absence. The plan therefore 
 
 In scope:
 
-- account registration, email verification, Google login, logout, and sessions;
+- account registration and immediate login, Google login, logout, and sessions;
 - role-based access control;
 - election creation and editing;
 - nomination submission, editing, review, and approval;
-- voting eligibility, voter-roll one-time codes, round windows, duplicate prevention, and candidate validity;
+- voting eligibility, voter-roll email matching, round windows, duplicate prevention, and candidate validity;
 - counting, ties, two-round advancement, multi-seat publishing, and result freezing;
 - SQLite persistence and the health endpoint;
 - input validation and core security controls.
@@ -45,7 +45,7 @@ Out of scope for automation:
 - Node.js 22.13+ (CI runs 22.x and 24.x).
 - Temporary SQLite database per test run via `DB_PATH`.
 - `DEMO_MODE=true` for tests that use the seeded administrator.
-- `EMAIL_MODE=test` so verification and voter codes use an in-memory outbox.
+- `EMAIL_MODE=test` to keep any optional mail messages in an in-memory outbox.
 - `ELECTION_NOW` for deterministic time-dependent checks.
 - No external network dependency.
 
@@ -115,7 +115,7 @@ npm run test:coverage
 | U-06 | Password and username validation boundaries |
 | U-07 | Password hash verification accepts only the original password |
 | U-08 | Email validation requires a plausible address |
-| U-09 | One-time voter codes normalize, format, and hash consistently |
+| U-09 | Reserved voter code helpers normalize, format, and hash consistently |
 | U-10 | Production refuses to start when `NODE_ENV=production` and `DEMO_MODE=true` |
 
 ## 7. Security test checklist
@@ -124,7 +124,7 @@ npm run test:coverage
 - [x] Voter access to administrator APIs returns 403. (T-03, T-12)
 - [x] Duplicate votes are rejected even under repeated requests. (T-05)
 - [x] Unverified accounts cannot log in. (T-14)
-- [x] Voter codes are invalid for a different account or email. (T-15, T-26)
+- [x] Voter roll voting is rejected for accounts whose email is not on the roll or has been removed. (T-15, T-26)
 - [x] Ineligible users cannot vote. (T-25)
 - [x] Voting outside the configured window is rejected. (T-05)
 - [x] Second-round votes are rejected for non-advanced candidates. (T-07, T-16)

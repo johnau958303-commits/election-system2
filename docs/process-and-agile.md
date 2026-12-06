@@ -63,7 +63,7 @@ For a solo or small-team version, one person can hold multiple roles, but the re
 | Should | Stage transition validation | Invalid lifecycle jumps rejected |
 | Should | Automated tests and CI | Suite runs on Node.js 22 and 24 |
 | Done | Audit log | Administrator actions recorded with actor and timestamp |
-| Done | Per-election voter roll | Eligibility group enforced through a CSV roll with one-time codes |
+| Done | Per-election voter roll | Eligibility group enforced through a CSV email allowlist |
 | Could | Frontend module split | `app.js` split into core, student, and admin files |
 | Could | Stable deployment | Named tunnel or platform deployment |
 
@@ -94,7 +94,7 @@ For a solo or small-team version, one person can hold multiple roles, but the re
 
 - Multi-seat publishing.
 - Stage transition validation.
-- Voter rolls with one-time codes and the administrator audit log.
+- Voter rolls used as email allowlists and the administrator audit log.
 - Demo/production configuration separation.
 - Unit tests, coverage, CI, documentation.
 - Usability and accessibility review.

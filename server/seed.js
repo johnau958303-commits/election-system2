@@ -123,6 +123,18 @@ function seedIfEmpty(db = getDb()) {
     false
   );
 
+  if (process.env.NODE_ENV !== 'test') {
+    addUser(
+      'student',
+      'Student1234!',
+      'Demo Student',
+      'S001',
+      'student@school.example',
+      'student',
+      true
+    );
+  }
+
   const insertElection = db.prepare(
     `INSERT INTO elections
       (slug, title, description, seats, method, nomination_open, nomination_close,
@@ -380,17 +392,47 @@ function resetDatabase() {
   return seedIfEmpty();
 }
 
+function ensureDemoAccounts(db = getDb()) {
+  if (process.env.NODE_ENV === 'test') return;
+  const created = now().toISOString();
+  const insertUser = db.prepare(
+    `INSERT INTO users
+      (username, password_hash, salt, full_name, student_id, email, email_verified, role, is_eligible, created_at)
+     VALUES (?, ?, ?, ?, ?, ?, 1, ?, ?, ?)`
+  );
+
+  const admin = db.prepare('SELECT id FROM users WHERE username = ?').get('admin');
+  if (!admin) {
+    const { salt, hash } = hashPassword('Admin1234!');
+    insertUser.run('admin', hash, salt, 'Election Administrator', null, 'admin@school.example', 'admin', 0, created);
+  }
+
+  const student = db.prepare('SELECT id FROM users WHERE username = ?').get('student');
+  if (!student) {
+    const { salt, hash } = hashPassword('Student1234!');
+    insertUser.run('student', hash, salt, 'Demo Student', 'S001', 'student@school.example', 'student', 1, created);
+  } else {
+    db.prepare("UPDATE users SET email_verified = 1 WHERE username = 'student'").run();
+  }
+}
+
 if (require.main === module) {
   const reset = process.argv.includes('--reset');
   initDb();
   const seeded = reset ? resetDatabase() : seedIfEmpty();
+  ensureDemoAccounts();
   if (seeded) {
     console.log('Seeded demo data into', DB_PATH);
-    console.log('Account: admin / Admin1234!');
+    console.log('Demo accounts:');
+    console.log('  Administrator: admin   / Admin1234!');
+    console.log('  Student Voter: student / Student1234!');
   } else {
-    console.log('Database already contains data. Use "npm run reset" to rebuild demo data.');
+    console.log('Database ready. Use "npm run reset" to rebuild demo data.');
+    console.log('Demo accounts:');
+    console.log('  Administrator: admin   / Admin1234!');
+    console.log('  Student Voter: student / Student1234!');
   }
   closeDb();
 }
 
-module.exports = { seedIfEmpty, resetDatabase, DEMO_CANDIDATES, EXTRA_CANDIDATES };
+module.exports = { seedIfEmpty, ensureDemoAccounts, resetDatabase, DEMO_CANDIDATES, EXTRA_CANDIDATES };

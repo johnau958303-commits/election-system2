@@ -5,11 +5,7 @@ const express = require('express');
 const { getDb, nowIso } = require('../db');
 const {
   DEMO_MODE,
-  EMAIL_CODE_TTL_MS,
-  EMAIL_CODE_MAX_ATTEMPTS,
-  EMAIL_CODE_COOLDOWN_MS,
   hashPassword,
-  hashEmailCode,
   verifyPassword,
   parseCookies,
   createSession,
@@ -24,7 +20,7 @@ const {
   validateUsername,
   validateEmail
 } = require('../auth');
-const { numericCode, sendVerificationEmail, deliveryMode } = require('../mailer');
+const { deliveryMode } = require('../mailer');
 const {
   googleConfigured,
   oauthClient,
@@ -50,12 +46,6 @@ function tooManyRequests(res) {
     error: 'Too many requests. Please wait a while and try again.',
     code: 'RATE_LIMITED'
   });
-}
-
-function sameHash(left, right) {
-  const a = Buffer.from(String(left || ''), 'hex');
-  const b = Buffer.from(String(right || ''), 'hex');
-  return a.length === b.length && a.length > 0 && crypto.timingSafeEqual(a, b);
 }
 
 function secureCookie(req) {
@@ -85,21 +75,6 @@ function clearGoogleCookie(req, res, name) {
   });
 }
 
-function issueEmailCode(db, userId) {
-  const code = numericCode(6);
-  const now = Date.now();
-  db.prepare(
-    `INSERT INTO email_verifications (user_id, code_hash, expires_at, attempts, sent_at)
-     VALUES (?, ?, ?, 0, ?)
-     ON CONFLICT(user_id) DO UPDATE SET
-       code_hash = excluded.code_hash,
-       expires_at = excluded.expires_at,
-       attempts = 0,
-       sent_at = excluded.sent_at`
-  ).run(userId, hashEmailCode(code, userId), now + EMAIL_CODE_TTL_MS, now);
-  return code;
-}
-
 router.get('/session', (req, res) => {
   res.json({
     user: req.user || null,
@@ -117,7 +92,8 @@ router.post('/register', async (req, res, next) => {
   const password = String(body.password ?? '');
   const confirmPassword = String(body.confirm_password ?? body.confirmPassword ?? '');
   const fullName = clean(body.full_name ?? body.fullName, 80);
-  const email = normalizeEmail(body.email);
+  const rawEmail = String(body.email || '').trim();
+  const email = rawEmail ? normalizeEmail(rawEmail) : null;
 
   const usernameError = validateUsername(username);
   if (usernameError) return res.status(400).json({ error: usernameError });
@@ -129,14 +105,12 @@ router.post('/register', async (req, res, next) => {
   if (fullName.length < 2) {
     return res.status(400).json({ error: 'Please enter your full name.' });
   }
-  const emailError = validateEmail(email);
-  if (emailError) return res.status(400).json({ error: emailError });
-
-  if (db.prepare('SELECT id FROM users WHERE username = ?').get(username)) {
-    return res.status(409).json({ error: 'That username is already registered.' });
-  }
-  if (db.prepare('SELECT id FROM users WHERE lower(email) = ?').get(email)) {
-    return res.status(409).json({ error: 'That email address is already registered.' });
+  if (email) {
+    const emailError = validateEmail(email);
+    if (emailError) return res.status(400).json({ error: emailError });
+    if (db.prepare('SELECT id FROM users WHERE lower(email) = ?').get(email)) {
+      return res.status(409).json({ error: 'That email address is already registered.' });
+    }
   }
 
   const { salt, hash } = hashPassword(password);
@@ -147,7 +121,7 @@ router.post('/register', async (req, res, next) => {
         `INSERT INTO users
           (username, password_hash, salt, full_name, email, email_verified, auth_provider,
            role, is_eligible, created_at)
-         VALUES (?, ?, ?, ?, ?, 0, 'local', 'student', 1, ?)`
+         VALUES (?, ?, ?, ?, ?, 1, 'local', 'student', 1, ?)`
       )
       .run(username, hash, salt, fullName, email, nowIso());
     row = db.prepare('SELECT * FROM users WHERE id = ?').get(Number(info.lastInsertRowid));
@@ -158,103 +132,14 @@ router.post('/register', async (req, res, next) => {
     throw error;
   }
 
-  const code = issueEmailCode(db, row.id);
-  try {
-    await sendVerificationEmail({ to: email, code, fullName });
-  } catch (error) {
-    console.error('Could not send verification email:', error.message);
-    return res.status(503).json({
-      error:
-        'Your account was created, but the verification email could not be sent. Please try resending it.',
-      code: 'EMAIL_DELIVERY_FAILED',
-      email
-    });
-  }
+  const session = createSession(row.id);
+  setSessionCookie(res, session);
   return res.status(201).json({
     user: publicUser(row),
-    requiresVerification: true,
+    requiresVerification: false,
     email,
-    message: 'We sent a 6-digit verification code to your email address.'
+    message: 'Account created. You are now logged in.'
   });
-});
-
-router.post('/verify-email', (req, res) => {
-  if (!throttleAction('verify-email', req.ip, 30, 15 * 60 * 1000)) return tooManyRequests(res);
-  const db = getDb();
-  const body = req.body || {};
-  const email = normalizeEmail(body.email);
-  const code = clean(body.code, 12);
-  if (!email || !/^\d{6}$/.test(code)) {
-    return res.status(400).json({ error: 'Enter your email address and the 6-digit code.' });
-  }
-  const row = db.prepare('SELECT * FROM users WHERE lower(email) = ?').get(email);
-  if (!row) {
-    return res.status(400).json({ error: 'That verification code is invalid or has expired.' });
-  }
-  if (row.email_verified) {
-    return res.status(409).json({ error: 'That email address is already verified. Please log in.' });
-  }
-  const verification = db.prepare('SELECT * FROM email_verifications WHERE user_id = ?').get(row.id);
-  if (!verification || verification.expires_at <= Date.now()) {
-    db.prepare('DELETE FROM email_verifications WHERE user_id = ?').run(row.id);
-    return res.status(400).json({ error: 'That verification code is invalid or has expired.' });
-  }
-  if (verification.attempts >= EMAIL_CODE_MAX_ATTEMPTS) {
-    db.prepare('DELETE FROM email_verifications WHERE user_id = ?').run(row.id);
-    return res.status(400).json({ error: 'Too many incorrect attempts. Please request a new code.' });
-  }
-  const expected = hashEmailCode(code, row.id);
-  if (!sameHash(expected, verification.code_hash)) {
-    db.prepare('UPDATE email_verifications SET attempts = attempts + 1 WHERE user_id = ?').run(row.id);
-    const remaining = EMAIL_CODE_MAX_ATTEMPTS - (verification.attempts + 1);
-    return res.status(400).json({
-      error:
-        remaining > 0
-          ? `Incorrect verification code. ${remaining} attempt${remaining === 1 ? '' : 's'} remaining.`
-          : 'Too many incorrect attempts. Please request a new code.'
-    });
-  }
-  db.prepare('UPDATE users SET email_verified = 1 WHERE id = ?').run(row.id);
-  db.prepare('DELETE FROM email_verifications WHERE user_id = ?').run(row.id);
-  const verified = db.prepare('SELECT * FROM users WHERE id = ?').get(row.id);
-  const session = createSession(verified.id);
-  setSessionCookie(res, session);
-  return res.json({ user: publicUser(verified), message: 'Your email address is verified.' });
-});
-
-router.post('/resend-verification', async (req, res, next) => {
-  if (!throttleAction('resend-verification', req.ip, 10, 60 * 60 * 1000)) {
-    return tooManyRequests(res);
-  }
-  const db = getDb();
-  const email = normalizeEmail((req.body || {}).email);
-  if (!email) return res.status(400).json({ error: 'Enter your email address.' });
-  const row = db.prepare('SELECT * FROM users WHERE lower(email) = ?').get(email);
-  if (!row) {
-    return res.json({ ok: true, message: 'If that account exists, a new code has been sent.' });
-  }
-  if (row.email_verified) {
-    return res.status(400).json({ error: 'That email address is already verified. Please log in.' });
-  }
-  const existing = db.prepare('SELECT * FROM email_verifications WHERE user_id = ?').get(row.id);
-  if (existing && Date.now() - existing.sent_at < EMAIL_CODE_COOLDOWN_MS) {
-    const seconds = Math.ceil((EMAIL_CODE_COOLDOWN_MS - (Date.now() - existing.sent_at)) / 1000);
-    return res.status(429).json({
-      error: `Please wait ${seconds} second${seconds === 1 ? '' : 's'} before requesting another code.`,
-      retryAfter: seconds
-    });
-  }
-  const code = issueEmailCode(db, row.id);
-  try {
-    await sendVerificationEmail({ to: row.email, code, fullName: row.full_name });
-  } catch (error) {
-    console.error('Could not resend verification email:', error.message);
-    return res.status(503).json({
-      error: 'The verification email could not be sent. Please try again later.',
-      code: 'EMAIL_DELIVERY_FAILED'
-    });
-  }
-  return res.json({ ok: true, message: 'A new verification code has been sent.' });
 });
 
 router.post('/login', (req, res) => {
@@ -262,15 +147,9 @@ router.post('/login', (req, res) => {
   const body = req.body || {};
   const username = clean(body.username, 30);
   const password = String(body.password ?? '');
-  const key = `${req.ip}:${username.toLowerCase()}`;
 
   if (!username || !password) {
     return res.status(400).json({ error: 'Enter your username and password.' });
-  }
-  if (!throttleLogin(key)) {
-    return res
-      .status(429)
-      .json({ error: 'Too many login attempts. Please wait a few minutes and try again.' });
   }
 
   const row = db.prepare('SELECT * FROM users WHERE username = ?').get(username);
@@ -278,14 +157,10 @@ router.post('/login', (req, res) => {
     return res.status(401).json({ error: 'Incorrect username or password.' });
   }
   if (!row.email_verified) {
-    return res.status(403).json({
-      error: 'Please verify your email address before logging in.',
-      code: 'EMAIL_NOT_VERIFIED',
-      email: row.email
-    });
+    db.prepare('UPDATE users SET email_verified = 1 WHERE id = ?').run(row.id);
+    row.email_verified = 1;
   }
 
-  resetLoginThrottle(key);
   const session = createSession(row.id);
   setSessionCookie(res, session);
   return res.json({ user: publicUser(row) });

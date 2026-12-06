@@ -1,13 +1,9 @@
 'use strict';
 
+const crypto = require('node:crypto');
 const express = require('express');
-const { getDb, now, nowIso, toIso, transaction } = require('../db');
+const { getDb, nowIso, toIso, transaction } = require('../db');
 const { requireAdmin, validateEmail } = require('../auth');
-const {
-  generateVoterCode,
-  hashVoterCode
-} = require('../voter-codes');
-const { sendVoterCodeEmail } = require('../mailer');
 const {
   STAGES,
   ROUND_THRESHOLD,
@@ -921,68 +917,16 @@ function serializeVoterRollRow(row) {
     round1UsedAt: row.round1_used_at,
     round2UsedAt: row.round2_used_at,
     revokedAt: row.revoked_at,
-    emailStatus: row.email_status,
-    lastSentAt: row.last_sent_at,
     createdAt: row.created_at,
     updatedAt: row.updated_at
   };
 }
 
-function freshVoterCode(electionId) {
-  const db = getDb();
-  let code = generateVoterCode();
-  for (let index = 0; index < 8; index += 1) {
-    const hash = hashVoterCode(code);
-    const exists = db
-      .prepare('SELECT id FROM voter_roll WHERE election_id = ? AND code_hash = ?')
-      .get(electionId, hash);
-    if (!exists) return { code, hash };
-    code = generateVoterCode();
-  }
-  throw new Error('Could not generate a unique voting code.');
-}
-
-async function runWithConcurrency(items, limit, worker) {
-  const results = new Array(items.length);
-  let nextIndex = 0;
-  const runners = Array.from({ length: Math.min(limit, items.length) }, async () => {
-    while (nextIndex < items.length) {
-      const index = nextIndex++;
-      results[index] = await worker(items[index], index);
-    }
-  });
-  await Promise.all(runners);
-  return results;
-}
-
-async function deliverVoterCode(election, row, code) {
-  const db = getDb();
-  const sentAt = nowIso();
-  db.prepare(
-    `UPDATE voter_roll
-        SET code_hash = ?, email_status = 'pending', last_sent_at = ?, updated_at = ?
-      WHERE id = ?`
-  ).run(hashVoterCode(code), sentAt, sentAt, row.id);
-  try {
-    await sendVoterCodeEmail({
-      to: row.email,
-      code,
-      fullName: row.full_name,
-      electionTitle: election.title
-    });
-    db.prepare("UPDATE voter_roll SET email_status = 'sent', updated_at = ? WHERE id = ?").run(
-      nowIso(),
-      row.id
-    );
-    return { ok: true };
-  } catch (error) {
-    console.error('Could not send voter code:', error.message);
-    db.prepare("UPDATE voter_roll SET email_status = 'failed', updated_at = ? WHERE id = ?").run(
-      nowIso(),
-      row.id
-    );
-    return { ok: false, error: error.message };
-  }
+// Each roll entry still stores a unique placeholder hash so the legacy
+// unique index on (election_id, code_hash) keeps working. It is never used
+// for voting any more: eligibility is decided by the account email.
+function placeholderCodeHash() {
+  return crypto.randomBytes(24).toString('hex');
 }
 
 function voterRollPayload(election) {
@@ -1001,10 +945,7 @@ function voterRollPayload(election) {
       revoked: rows.filter((row) => row.revoked_at).length,
       bound: rows.filter((row) => row.bound_user_id).length,
       round1Used: rows.filter((row) => row.round1_used_at).length,
-      round2Used: rows.filter((row) => row.round2_used_at).length,
-      sent: rows.filter((row) => row.email_status === 'sent').length,
-      pending: rows.filter((row) => row.email_status === 'pending').length,
-      failed: rows.filter((row) => row.email_status === 'failed').length
+      round2Used: rows.filter((row) => row.round2_used_at).length
     }
   };
 }
@@ -1015,7 +956,7 @@ router.get('/elections/:slug/voter-roll', (req, res) => {
   res.json(voterRollPayload(election));
 });
 
-router.post('/elections/:slug/voter-roll/import', async (req, res) => {
+router.post('/elections/:slug/voter-roll/import', (req, res) => {
   const db = getDb();
   const election = getElectionBySlug(req.params.slug);
   if (!election) return res.status(404).json({ error: 'Election not found.' });
@@ -1079,7 +1020,6 @@ router.post('/elections/:slug/voter-roll/import', async (req, res) => {
   const additions = [];
   const updates = [];
   const unchanged = [];
-  const toSend = [];
 
   for (const voter of parsed) {
     const existing = byExternal.get(voter.externalId.toLowerCase());
@@ -1090,8 +1030,7 @@ router.post('/elections/:slug/voter-roll/import', async (req, res) => {
           error: `The email ${voter.email} is already used by external ID ${emailOwner.external_id}.`
         });
       }
-      const { code, hash } = freshVoterCode(election.id);
-      additions.push({ ...voter, code, hash });
+      additions.push(voter);
       continue;
     }
     const emailOwner = emailConflict(byEmail.get(voter.email), existing.id, voter.email);
@@ -1110,17 +1049,9 @@ router.post('/elections/:slug/voter-roll/import', async (req, res) => {
       unchanged.push(existing);
       continue;
     }
-    const code = emailChanged && !existing.revoked_at ? freshVoterCode(election.id) : null;
-    updates.push({ existing, ...voter, code });
-    if (code) {
-      toSend.push({
-        row: { ...existing, email: voter.email, full_name: voter.fullName },
-        code: code.code
-      });
-    }
+    updates.push({ existing, ...voter });
   }
 
-  const addedRows = [];
   transaction(() => {
     db.prepare("UPDATE elections SET voter_mode = 'roll' WHERE id = ?").run(election.id);
     const parkEmail = db.prepare('UPDATE voter_roll SET email = ? WHERE id = ?');
@@ -1133,98 +1064,39 @@ router.post('/elections/:slug/voter-roll/import', async (req, res) => {
     }
     const insert = db.prepare(
       `INSERT INTO voter_roll
-        (election_id, external_id, full_name, email, code_hash, email_status,
-         created_at, updated_at)
-       VALUES (?, ?, ?, ?, ?, 'pending', ?, ?)`
+        (election_id, external_id, full_name, email, code_hash, created_at, updated_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?)`
     );
     for (const voter of additions) {
       const stamp = nowIso();
-      const info = insert.run(
+      insert.run(
         election.id,
         voter.externalId,
         voter.fullName,
         voter.email,
-        voter.hash,
+        placeholderCodeHash(),
         stamp,
         stamp
       );
-      const row = db
-        .prepare('SELECT * FROM voter_roll WHERE id = ?')
-        .get(Number(info.lastInsertRowid));
-      addedRows.push(row);
-      toSend.push({ row, code: voter.code });
     }
     const update = db.prepare(
       `UPDATE voter_roll
-          SET full_name = ?, email = ?, code_hash = COALESCE(?, code_hash),
-              email_status = CASE WHEN ? IS NULL THEN email_status ELSE 'pending' END,
-              last_sent_at = CASE WHEN ? IS NULL THEN last_sent_at ELSE NULL END,
-              updated_at = ?
+          SET full_name = ?, email = ?, updated_at = ?
         WHERE id = ?`
     );
     for (const item of updates) {
-      const codeHash = item.code ? item.code.hash : null;
-      update.run(
-        item.fullName,
-        item.email,
-        codeHash,
-        codeHash,
-        codeHash,
-        nowIso(),
-        item.existing.id
-      );
+      update.run(item.fullName, item.email, nowIso(), item.existing.id);
     }
   });
 
-  let sent = 0;
-  let failed = 0;
-  const deliveries = await runWithConcurrency(toSend, 5, (item) =>
-    deliverVoterCode(election, item.row, item.code)
-  );
-  for (const delivery of deliveries) {
-    if (delivery.ok) sent += 1;
-    else failed += 1;
-  }
   const refreshed = getElectionById(election.id);
   recordAudit(req.user.id, 'voter_roll.imported', {
     electionId: election.id,
-    detail: `added=${additions.length} updated=${updates.length} sent=${sent} failed=${failed}`
+    detail: `added=${additions.length} updated=${updates.length} unchanged=${unchanged.length}`
   });
   res.json({
     ...voterRollPayload(refreshed),
-    message: `Voter roll imported. Added ${additions.length}, updated ${updates.length}, unchanged ${unchanged.length}. Emails sent ${sent}${failed ? `, failed ${failed}` : ''}.`
-  });
-});
-
-router.post('/elections/:slug/voter-roll/:id/resend', async (req, res) => {
-  const election = getElectionBySlug(req.params.slug);
-  if (!election) return res.status(404).json({ error: 'Election not found.' });
-  if (election.published) {
-    return res.status(409).json({ error: 'Voting codes cannot be resent after results are published.' });
-  }
-  const row = getDb()
-    .prepare('SELECT * FROM voter_roll WHERE id = ? AND election_id = ?')
-    .get(Number(req.params.id), election.id);
-  if (!row) return res.status(404).json({ error: 'Voter roll entry not found.' });
-  if (row.revoked_at) {
-    return res.status(409).json({ error: 'This voter roll entry has been revoked.', code: 'VOTER_CODE_REVOKED' });
-  }
-  const { code } = freshVoterCode(election.id);
-  const delivery = await deliverVoterCode(election, row, code);
-  recordAudit(req.user.id, 'voter_roll.resent', {
-    electionId: election.id,
-    detail: `voter_roll_id=${row.id}`
-  });
-  if (!delivery.ok) {
-    return res.status(503).json({
-      error: 'A new code was generated, but the email could not be sent. Please try again.',
-      code: 'EMAIL_DELIVERY_FAILED'
-    });
-  }
-  const refreshed = getDb().prepare('SELECT * FROM voter_roll WHERE id = ?').get(row.id);
-  res.json({
-    voter: serializeVoterRollRow(refreshed),
-    message: 'A new voting code has been emailed to the voter.'
+    message: `Voter roll imported. Added ${additions.length}, updated ${updates.length}, unchanged ${unchanged.length}. Voters can now vote with their registered email address.`
   });
 });
 
@@ -1248,7 +1120,7 @@ router.post('/elections/:slug/voter-roll/:id/revoke', (req, res) => {
   const refreshed = db.prepare('SELECT * FROM voter_roll WHERE id = ?').get(row.id);
   res.json({
     voter: serializeVoterRollRow(refreshed),
-    message: 'That voting code has been revoked.'
+    message: 'That voter has been removed from the roll and can no longer vote.'
   });
 });
 

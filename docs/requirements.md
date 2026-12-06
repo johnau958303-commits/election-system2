@@ -7,7 +7,7 @@ The Election Management & Voting System supports a school, club, or organization
 - election setup and scheduling;
 - email-verified voter registration and optional Google Sign-In;
 - candidate nomination, review, and approval;
-- eligible-voter checks, including per-election voter rolls with one-time codes;
+- eligible-voter checks, including per-election voter rolls used as an email allowlist;
 - single-round and two-round voting;
 - vote counting, tie handling, and result publishing;
 - public election information and published results;
@@ -44,7 +44,7 @@ Out of scope: national or statutory elections, paper-ballot reconciliation, biom
 | US-02 | As a visitor, I can create an account, verify my email, and optionally sign in with Google. |
 | US-03 | As an eligible voter, I can submit one nomination per election before the deadline. |
 | US-04 | As a candidate, I can edit my nomination until the deadline while it is still pending review. |
-| US-05 | As an eligible voter, I can cast one vote per round for an approved candidate, using a one-time code when required. |
+| US-05 | As an eligible voter, I can cast one vote per round for an approved candidate. |
 | US-06 | As a voter, I can see whether I am eligible, have already voted, or voting is not open. |
 | US-07 | As an administrator, I can create and edit elections, dates, rules, and candidate limits. |
 | US-08 | As an administrator, I can approve, reject, or return nominations. |
@@ -83,9 +83,9 @@ Out of scope: national or statutory elections, paper-ballot reconciliation, biom
 
 | ID | Requirement | Priority |
 |---|---|---|
-| FR-15 | Only an eligible, authenticated voter who is not an administrator shall cast a vote. In voter-roll mode the account email must match the roll and a valid one-time code is required. | Must |
-| FR-16 | A voter shall cast at most one vote per election round, enforced by a database constraint. A one-time code may be used once per round by the same bound account. | Must |
-| FR-16a | An administrator shall import a voter roll by CSV, resend or revoke codes, and never see plaintext codes. | Must |
+| FR-15 | Only an eligible, authenticated voter who is not an administrator shall cast a vote. In voter-roll mode the account email must match an entry on the roll. | Must |
+| FR-16 | A voter shall cast at most one vote per election round, enforced by a database constraint. A roll entry may be used once per round by the same linked account. | Must |
+| FR-16a | An administrator shall import a voter roll by CSV and remove entries from the roll. | Must |
 | FR-17 | A vote shall be accepted only during the configured round window and only for an approved candidate. | Must |
 | FR-18 | A two-round election applies when more than eight candidates are approved; in the second round a vote shall be accepted only for one of the top four advanced candidates. | Must |
 | FR-19 | The system shall count accepted votes, calculate turnout, and detect ties. | Must |
@@ -129,7 +129,7 @@ Out of scope: national or statutory elections, paper-ballot reconciliation, biom
 5. The number of elected candidates must not exceed the configured seats; a tie at the seat boundary is reported rather than broken arbitrarily.
 6. Administrator actions require an administrator session; administrator accounts cannot apply as candidates or vote.
 7. Nomination editing is locked after the nomination deadline, approval, or rejection.
-8. The free-text `eligible_group` field is descriptive and is not enforced. When an election uses a voter roll, eligibility is enforced against that roll (the account email must match an entry and a one-time code is required); otherwise eligibility is account-level.
+8. The free-text `eligible_group` field is descriptive and is not enforced. When an election uses a voter roll, eligibility is enforced against that roll (the account email must match an entry); otherwise eligibility is account-level.
 9. Self-registration currently grants account-level eligibility. A production deployment must verify the electoral roll.
 
 ## 8. Use cases
@@ -195,7 +195,7 @@ Out of scope: national or statutory elections, paper-ballot reconciliation, biom
 | FR-11, FR-12 | API 4, 12 | Nomination limits, member IDs, optimistic conflicts |
 | FR-13 | API 4, 12 | Approval, return-for-changes and review notes |
 | FR-14 | API 29; unit `validatePicture` | Image format, size and markup-injection checks |
-| FR-15, FR-16, FR-16a | API 5, 15, 22, 26 | Eligibility, duplicate prevention, roll binding, resend/revoke, roll clearing |
+| FR-15, FR-16, FR-16a | API 5, 15, 22, 26 | Eligibility, duplicate prevention, roll matching, revoke, roll clearing |
 | FR-17, FR-18 | API 5, 7, 16 | Windows, approved candidates, top-four advancement |
 | FR-19 | API 6, 17 | Counting, ties, zero-vote seats |
 | FR-20, FR-21, FR-23 | API 6, 18 | Publication gating, frozen results, round consistency |

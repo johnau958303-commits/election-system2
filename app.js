@@ -56,7 +56,6 @@ const state = {
   setupElection: null,
   setupSlug: null,
   registeredUsername: '',
-  pendingEmail: '',
   googleEnabled: false,
   emailMode: 'console',
   adminVoterRoll: null
@@ -142,7 +141,6 @@ const pageTitles = {
   login: 'Login',
   register: 'Create an account',
   'register-success': 'Registration confirmation',
-  'verify-email': 'Verify your email',
   dashboard: 'My dashboard',
   elections: 'Election information',
   details: 'Election details',
@@ -505,15 +503,8 @@ function login() {
 
 function register() {
   return (
-    heading('Create an account', 'Enter your details. We will email you a code to verify your address.') +
-    `<form class="panel" data-form="register" novalidate><h2 class="panel-title">Account details</h2><div class="formgrid">${field('Full name', 'fullname')}${field('Email address', 'email', 'email', '', true, 'We will send a 6-digit verification code to this address.')}${field('Account Name', 'newusername')}${field('Password', 'newpassword', 'password')}${field('Confirm password', 'repeatpassword', 'password')}</div><div class="formfoot"><button class="btn">Create account →</button> ${btn('login', 'Back to login', true)}</div></form>`
-  );
-}
-
-function verifyEmailPage() {
-  return (
-    heading('Verify your email', 'Enter the 6-digit code we sent to your email address.') +
-    `<form class="panel" data-form="verify-email" novalidate><h2 class="panel-title">Email verification</h2><div class="formgrid">${field('Email address', 'email', 'email', state.pendingEmail || '', true)}${field('6-digit code', 'code', 'text', '', true, 'The code expires after 15 minutes.')}</div><div class="formfoot"><button class="btn">Verify and continue</button><button class="btn secondary" type="button" data-action="resend-verification">Resend code</button></div><p class="compact-copy">Already verified? ${link('login', 'Return to login')}</p></form>`
+    heading('Create an account', 'Enter your details to create an account and start voting.') +
+    `<form class="panel" data-form="register" novalidate><h2 class="panel-title">Account details</h2><div class="formgrid">${field('Full name', 'fullname')}${field('Email address', 'email', 'email', '', true)}${field('Account Name', 'newusername')}${field('Password', 'newpassword', 'password')}${field('Confirm password', 'repeatpassword', 'password')}</div><div class="formfoot"><button class="btn">Create account →</button> ${btn('login', 'Back to login', true)}</div></form>`
   );
 }
 
@@ -522,10 +513,10 @@ function success(type) {
   let receipt = '';
   if (type === 'register') {
     content = [
-      'Check your email',
-      'Enter the verification code before logging in for the first time.',
-      'verify-email',
-      'Verify email'
+      'Account created',
+      'Your account is ready. You can now log in and take part in elections.',
+      'login',
+      'Go to login'
     ];
   } else if (type === 'nomination') {
     const candidate = state.lastNomination || state.myNomination;
@@ -912,8 +903,8 @@ function voting() {
   const codeNotice =
     election.voterMode === 'roll'
       ? notice(
-          'One-time voting code required',
-          'Use the code emailed to the address on the voter roll. Log in with that same email address. The code can be used once per round.'
+          'Voter roll election',
+          'Only voters whose email address is on the voter roll can vote. Make sure you are logged in with that same email address. Each voter may vote once per round.'
         )
       : '';
   const listHtml =
@@ -997,7 +988,7 @@ function ballotPage() {
         (c, i) =>
           `<label class="candidate-name-row"><input type="radio" name="candidate" value="${c.id}" required ${state.selectedVote?.candidateId === c.id ? 'checked' : ''}><span><small>${String(i + 1).padStart(2, '0')}</small><strong>${escapeHtml(c.name)}</strong></span></label>`
       )
-      .join('')}</fieldset>${election.voterMode === 'roll' ? `<div class="formgrid">${field('One-time voting code', 'voterCode', 'text', state.selectedVote?.voterCode || '', true, 'Enter the code emailed to the address on the voter roll.')}</div>` : ''}<div class="formfoot"><button class="btn">Continue to confirmation →</button> ${btn(voteLink('vote', context), 'Back to candidates', true)}</div></div></form>`
+      .join('')}</fieldset><div class="formfoot"><button class="btn">Continue to confirmation →</button> ${btn(voteLink('vote', context), 'Back to candidates', true)}</div></div></form>`
   );
 }
 
@@ -1013,9 +1004,6 @@ function confirm() {
     heading('Confirm your vote', votingTitle(state.voteContext) + ' · ' + roundLabel(state.voteContext)) +
     steps(1) +
     notice('Please review your selection', 'Check the candidate below before submitting.') +
-    (state.voteElection?.voterMode === 'roll'
-      ? `<div class="panel"><h2 class="panel-title">One-time voting code</h2><p class="compact-copy">Code: <b>${escapeHtml(selection?.voterCode || '')}</b></p>${btn(voteLink('ballot', state.voteContext), 'Change code', true)}</div>`
-      : '') +
     '<div class="panel"><h2 class="panel-title">Your selected candidate</h2><div class="profile-head"><div class="avatar">' +
     escapeHtml(candidate.initials) +
     '</div><div><span class="eyebrow">Candidate ' +
@@ -1045,7 +1033,7 @@ function status() {
     );
   } else if (data.reason === 'ELIGIBLE') {
     blocks.push(
-      `<div class="status-example success-state">${badge('Eligible to vote', 'green')}<h3>Your ballot is available</h3><p>You are on the voter roll and voting is currently open.${data.requiresVoterCode ? ' Enter the one-time code emailed to this address when you vote.' : ''}</p>${btn(voteRouteForElection('vote', election), 'Proceed to voting →')}</div>`
+      `<div class="status-example success-state">${badge('Eligible to vote', 'green')}<h3>Your ballot is available</h3><p>You are on the voter roll and voting is currently open. Log in with the same email address that appears on the roll when you vote.</p>${btn(voteRouteForElection('vote', election), 'Proceed to voting →')}</div>`
     );
   } else if (data.reason === 'VOTING_CLOSED') {
     blocks.push(
@@ -1181,7 +1169,7 @@ function voterModeFields(d) {
     (mode === 'open' ? 'checked' : '') +
     '><span><strong>Open voting</strong><small>Any verified voter account may vote once per round.</small></span></label><label class="entry-option"><input type="radio" name="voterMode" value="roll" ' +
     (mode === 'roll' ? 'checked' : '') +
-    '><span><strong>Voter roll with one-time codes</strong><small>Only voters on the imported list can vote. Each receives a one-time code by email.</small></span></label></fieldset>'
+    '><span><strong>Voter roll (email allowlist)</strong><small>Only voters whose email is on the imported list can vote. No codes or emails are sent.</small></span></label></fieldset>'
   );
 }
 
@@ -1290,7 +1278,7 @@ function manage() {
     .join('');
   return (
     heading('Manage election', election.title) +
-    `<div class="tabs">${link('manage?election=' + election.slug, 'Overview', 'selected')}${link('admin-nominations?election=' + election.slug, 'Nominations')}${link('counting?election=' + election.slug, 'Counting & results')}${link('voter-roll?election=' + election.slug, 'Voter roll')}</div><div class="panel"><div class="section-head"><h2>Election stage</h2>${statusBadge(election)}</div>${timelineFor(election)}<form data-form="stage" data-slug="${election.slug}"><div class="formgrid">${select('Preview election stage', 'stage', stageOptions, election.stage)}</div><div class="actions"><button class="btn">Update stage</button></div></form></div><div class="panel"><h2 class="panel-title">Election summary</h2><dl class="facts"><div><dt>Eligible voters</dt><dd>${eligible} ${election.voterMode === 'roll' ? 'on the roll' : 'verified voters'}</dd></div><div><dt>Voter mode</dt><dd>${election.voterMode === 'roll' ? 'Voter roll with one-time codes' : 'Open voting'}</dd></div><div><dt>Approved candidates</dt><dd>${approved} candidate${approved === 1 ? '' : 's'}</dd></div><div><dt>Voting period</dt><dd>${fmtRange(election.votingOpen, election.votingClose)}</dd></div><div><dt>Results announcement</dt><dd>${fmtDateTime(election.resultsAt)}</dd></div></dl><div class="actions">${btn('counting?election=' + election.slug, 'View counting screen →')}${btn('candidate-entry?election=' + election.slug, 'Edit candidate descriptions', true)}${btn('vote?round=1', 'First-round preview', true)}${btn('vote?round=2', 'Second-round preview', true)}${btn('setup?edit=' + election.slug, 'Edit upcoming election', true)}</div></div><div class="panel"><h2 class="panel-title">Recent audit events</h2>${auditRows ? `<div class="table-scroll"><table><thead><tr><th>When</th><th>Actor</th><th>Action</th><th>Detail</th></tr></thead><tbody>${auditRows}</tbody></table></div>` : '<p class="compact-copy">No audit events recorded for this election yet.</p>'}</div>`
+    `<div class="tabs">${link('manage?election=' + election.slug, 'Overview', 'selected')}${link('admin-nominations?election=' + election.slug, 'Nominations')}${link('counting?election=' + election.slug, 'Counting & results')}${link('voter-roll?election=' + election.slug, 'Voter roll')}</div><div class="panel"><div class="section-head"><h2>Election stage</h2>${statusBadge(election)}</div>${timelineFor(election)}<form data-form="stage" data-slug="${election.slug}"><div class="formgrid">${select('Preview election stage', 'stage', stageOptions, election.stage)}</div><div class="actions"><button class="btn">Update stage</button></div></form></div><div class="panel"><h2 class="panel-title">Election summary</h2><dl class="facts"><div><dt>Eligible voters</dt><dd>${eligible} ${election.voterMode === 'roll' ? 'on the roll' : 'verified voters'}</dd></div><div><dt>Voter mode</dt><dd>${election.voterMode === 'roll' ? 'Voter roll (email allowlist)' : 'Open voting'}</dd></div><div><dt>Approved candidates</dt><dd>${approved} candidate${approved === 1 ? '' : 's'}</dd></div><div><dt>Voting period</dt><dd>${fmtRange(election.votingOpen, election.votingClose)}</dd></div><div><dt>Results announcement</dt><dd>${fmtDateTime(election.resultsAt)}</dd></div></dl><div class="actions">${btn('counting?election=' + election.slug, 'View counting screen →')}${btn('candidate-entry?election=' + election.slug, 'Edit candidate descriptions', true)}${btn('vote?round=1', 'First-round preview', true)}${btn('vote?round=2', 'Second-round preview', true)}${btn('setup?edit=' + election.slug, 'Edit upcoming election', true)}</div></div><div class="panel"><h2 class="panel-title">Recent audit events</h2>${auditRows ? `<div class="table-scroll"><table><thead><tr><th>When</th><th>Actor</th><th>Action</th><th>Detail</th></tr></thead><tbody>${auditRows}</tbody></table></div>` : '<p class="compact-copy">No audit events recorded for this election yet.</p>'}</div>`
   );
 }
 
@@ -1383,25 +1371,23 @@ function voterRollPage() {
   const rows = data.voters
     .map((voter) => {
       const stateBadge = voter.revokedAt
-        ? badge('Revoked', 'red')
+        ? badge('Removed', 'red')
         : voter.round1UsedAt || voter.round2UsedAt
-          ? badge('Used', 'green')
-          : voter.boundUserId
-            ? badge('Linked', 'green')
-            : badge('Unused');
+          ? badge('Voted', 'green')
+          : badge('Not yet voted');
       const usage = [
         voter.round1UsedAt ? 'Round 1' : '',
         voter.round2UsedAt ? 'Round 2' : ''
       ].filter(Boolean).join(', ') || '—';
-      return `<tr><td><strong>${escapeHtml(voter.fullName)}</strong><br><small>${escapeHtml(voter.externalId)}</small></td><td>${escapeHtml(voter.email)}</td><td>${stateBadge}<br><small>Email: ${escapeHtml(voter.emailStatus)}</small></td><td>${escapeHtml(usage)}</td><td><button class="btn secondary small" type="button" data-action="resend-voter-code" data-id="${voter.id}" ${voter.revokedAt ? 'disabled' : ''}>Resend</button> <button class="btn secondary small" type="button" data-action="revoke-voter-code" data-id="${voter.id}" ${voter.revokedAt ? 'disabled' : ''}>Revoke</button></td></tr>`;
+      return `<tr><td><strong>${escapeHtml(voter.fullName)}</strong><br><small>${escapeHtml(voter.externalId)}</small></td><td>${escapeHtml(voter.email)}</td><td>${stateBadge}</td><td>${escapeHtml(usage)}</td><td><button class="btn secondary small" type="button" data-action="revoke-voter-code" data-id="${voter.id}" ${voter.revokedAt ? 'disabled' : ''}>Remove from roll</button></td></tr>`;
     })
     .join('');
   return (
-    heading('Voter roll', election.title + ' · ' + (election.voterMode === 'roll' ? 'One-time code required' : 'Open voting')) +
+    heading('Voter roll', election.title + ' · ' + (election.voterMode === 'roll' ? 'Email allowlist' : 'Open voting')) +
     tabs +
-    `<div class="stats"><div class="stat"><small>On the roll</small><b>${summary.active}</b><span>${summary.revoked} revoked</span></div><div class="stat"><small>Linked accounts</small><b>${summary.bound}</b><span>${summary.round1Used} used in round 1</span></div><div class="stat"><small>Emails</small><b>${summary.sent}</b><span>${summary.failed} failed · ${summary.pending} pending</span></div></div>` +
-    `<div class="panel"><div class="section-head"><h2>Import voter roll</h2>${badge('CSV', 'green')}</div><p class="compact-copy">Upload a CSV with the columns <b>external_id, full_name, email</b>. Importing switches this election to one-time-code mode. Codes are emailed automatically and are never shown here.</p><div class="formgrid"><div class="field full"><label for="voterRollFile">CSV file</label><input id="voterRollFile" type="file" accept=".csv,text/csv"></div></div><div class="actions"><button class="btn" type="button" data-action="import-voter-roll">Import and send codes</button>${summary.total ? '<button class="btn secondary" type="button" data-action="clear-voter-roll">Clear voter roll</button>' : ''}</div></div>` +
-    `<div class="panel"><div class="section-head"><h2>Voters</h2>${badge(summary.total + ' entries')}</div><div class="table-scroll"><table><thead><tr><th>Voter</th><th>Email</th><th>Status</th><th>Used in</th><th>Actions</th></tr></thead><tbody>${rows || '<tr><td colspan="5">No voters have been imported.</td></tr>'}</tbody></table></div></div>`
+    `<div class="stats"><div class="stat"><small>On the roll</small><b>${summary.active}</b><span>${summary.revoked} removed</span></div><div class="stat"><small>Voted</small><b>${summary.round1Used}</b><span>${summary.round2Used} in round 2</span></div><div class="stat"><small>Total entries</small><b>${summary.total}</b><span>${summary.bound} linked accounts</span></div></div>` +
+    `<div class="panel"><div class="section-head"><h2>Import voter roll</h2>${badge('CSV', 'green')}</div><p class="compact-copy">Upload a CSV with the columns <b>external_id, full_name, email</b>. Only these email addresses will be allowed to vote in this election. No codes or emails are sent — voters simply register and log in with the listed email address.</p><div class="formgrid"><div class="field full"><label for="voterRollFile">CSV file</label><input id="voterRollFile" type="file" accept=".csv,text/csv"></div></div><div class="actions"><button class="btn" type="button" data-action="import-voter-roll">Import voter roll</button>${summary.total ? '<button class="btn secondary" type="button" data-action="clear-voter-roll">Clear voter roll</button>' : ''}</div></div>` +
+    `<div class="panel"><div class="section-head"><h2>Voters</h2>${badge(summary.total + ' entries')}</div><div class="table-scroll"><table><thead><tr><th>Voter</th><th>Email</th><th>Status</th><th>Voted in</th><th>Actions</th></tr></thead><tbody>${rows || '<tr><td colspan="5">No voters have been imported.</td></tr>'}</tbody></table></div></div>`
   );
 }
 
@@ -1707,10 +1693,9 @@ async function loadRouteData(route, q) {
         if (
           !selection ||
           selection.electionSlug !== state.voteElection.slug ||
-          selection.round !== state.voteRound ||
-          (state.voteElection.voterMode === 'roll' && !selection.voterCode)
+          selection.round !== state.voteRound
         ) {
-          notify('Choose a candidate and enter your voting code before confirming.');
+          notify('Choose a candidate before confirming.');
           location.hash = voteLink('ballot', context);
           return;
         }
@@ -1854,9 +1839,6 @@ function paint(route, q) {
       break;
     case 'register-success':
       html = success('register');
-      break;
-    case 'verify-email':
-      html = verifyEmailPage();
       break;
     case 'dashboard':
       html = dashboard();
@@ -2010,7 +1992,7 @@ async function handleSubmit(event) {
         notify('The two passwords do not match.');
         return;
       }
-      await api('/api/auth/register', {
+      const result = await api('/api/auth/register', {
         method: 'POST',
         body: {
           username: data.newusername,
@@ -2021,18 +2003,8 @@ async function handleSubmit(event) {
         }
       });
       state.registeredUsername = data.newusername;
-      state.pendingEmail = String(data.email || '').toLowerCase();
-      location.hash = 'verify-email';
-      notify('Account created. Enter the verification code sent to your email.');
-      return;
-    }
-    if (type === 'verify-email') {
-      const result = await api('/api/auth/verify-email', {
-        method: 'POST',
-        body: { email: data.email, code: data.code }
-      });
       state.user = result.user;
-      notify(result.message);
+      notify(result.message || 'Account created. You are now logged in.');
       location.hash = result.user.role === 'admin' ? 'admin' : 'dashboard';
       if (location.hash === '#admin' || location.hash === '#dashboard') {
         if (currentRoute().route === (result.user.role === 'admin' ? 'admin' : 'dashboard')) {
@@ -2047,16 +2019,10 @@ async function handleSubmit(event) {
         notify('Choose a candidate before continuing.');
         return;
       }
-      const voterCode = String(data.voterCode || '').trim();
-      if (state.voteElection?.voterMode === 'roll' && !voterCode) {
-        notify('Enter the one-time voting code sent to your email.');
-        return;
-      }
       const selection = {
         electionSlug: form.dataset.election,
         round: Number(form.dataset.round),
-        candidateId,
-        voterCode
+        candidateId
       };
       saveSelection(selection);
       location.hash = voteLink('confirm', state.voteContext);
@@ -2152,15 +2118,6 @@ async function handleSubmit(event) {
       render();
     }
   } catch (error) {
-    if (
-      (error.code === 'EMAIL_NOT_VERIFIED' || error.code === 'EMAIL_DELIVERY_FAILED') &&
-      error.data?.email
-    ) {
-      state.pendingEmail = error.data.email;
-      notify(error.message);
-      location.hash = 'verify-email';
-      return;
-    }
     notify(error.message);
   } finally {
     if (button) button.disabled = false;
@@ -2180,25 +2137,6 @@ async function handleClick(event) {
       location.hash = 'home';
       render();
       notify('You have been logged out.');
-      return;
-    }
-    if (action === 'resend-verification') {
-      const form = el.closest('form[data-form="verify-email"]');
-      const email = form?.querySelector('[name="email"]')?.value || state.pendingEmail;
-      if (!email) {
-        notify('Enter your email address first.');
-        return;
-      }
-      el.disabled = true;
-      try {
-        const result = await api('/api/auth/resend-verification', {
-          method: 'POST',
-          body: { email }
-        });
-        notify(result.message);
-      } finally {
-        el.disabled = false;
-      }
       return;
     }
     if (action === 'admin-demo') {
@@ -2236,26 +2174,10 @@ async function handleClick(event) {
       }
       return;
     }
-    if (action === 'resend-voter-code') {
-      const election = state.adminVoterRoll?.election;
-      if (!election) return;
-      el.disabled = true;
-      try {
-        const result = await api(
-          '/api/admin/elections/' + election.slug + '/voter-roll/' + el.dataset.id + '/resend',
-          { method: 'POST' }
-        );
-        notify(result.message);
-        render();
-      } finally {
-        el.disabled = false;
-      }
-      return;
-    }
     if (action === 'revoke-voter-code') {
       const election = state.adminVoterRoll?.election;
       if (!election) return;
-      if (!window.confirm('Revoke this voter code? The voter will no longer be able to use it.')) return;
+      if (!window.confirm('Remove this voter from the roll? They will no longer be able to vote.')) return;
       el.disabled = true;
       try {
         const result = await api(
@@ -2311,8 +2233,7 @@ async function handleClick(event) {
           method: 'POST',
           body: {
             candidateId: selection.candidateId,
-            round: selection.round,
-            voterCode: selection.voterCode || ''
+            round: selection.round
           }
         });
         state.lastVote = result.vote;
@@ -2324,11 +2245,9 @@ async function handleClick(event) {
         if (error.code === 'ALREADY_VOTED' || error.code === 'VOTING_CLOSED' || error.code === 'NOT_ELIGIBLE') {
           location.hash = 'status';
         } else if (
-          ['VOTER_CODE_REQUIRED', 'INVALID_VOTER_CODE', 'VOTER_CODE_REVOKED',
-            'VOTER_CODE_BOUND_TO_OTHER_ACCOUNT', 'VOTER_EMAIL_MISMATCH',
-            'VOTER_CODE_ALREADY_USED'].includes(error.code)
+          ['NOT_ON_VOTER_ROLL', 'VOTER_ROLL_REVOKED', 'VOTER_ROLL_BOUND_TO_OTHER_ACCOUNT'].includes(error.code)
         ) {
-          location.hash = voteLink('ballot', state.voteContext);
+          location.hash = 'status';
         }
       } finally {
         el.disabled = false;

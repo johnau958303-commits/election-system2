@@ -2,17 +2,85 @@
 
 const crypto = require('node:crypto');
 
-const EMAIL_MODE = String(process.env.EMAIL_MODE || '').toLowerCase();
-const RESEND_API_KEY = String(process.env.RESEND_API_KEY || '');
-const MAIL_FROM = String(process.env.MAIL_FROM || '');
-const EMAIL_TIMEOUT_MS = Number(process.env.EMAIL_TIMEOUT_MS) || 10000;
 const testOutbox = [];
+let cachedTransportKey = '';
+let cachedTransport = null;
+
+function readConfig() {
+  return {
+    emailMode: String(process.env.EMAIL_MODE || '').trim().toLowerCase(),
+    resendApiKey: String(process.env.RESEND_API_KEY || '').trim(),
+    mailFrom: String(process.env.MAIL_FROM || '').trim(),
+    timeoutMs: Number(process.env.EMAIL_TIMEOUT_MS) || 10000,
+    smtpHost: String(process.env.SMTP_HOST || '').trim(),
+    smtpPort: Number(process.env.SMTP_PORT) || 0,
+    smtpSecure: String(process.env.SMTP_SECURE || '').trim().toLowerCase(),
+    smtpUser: String(process.env.SMTP_USER || '').trim(),
+    smtpPass: String(process.env.SMTP_PASS || '').trim(),
+    smtpService: String(process.env.SMTP_SERVICE || '').trim()
+  };
+}
 
 function deliveryMode() {
-  if (EMAIL_MODE === 'test' || process.env.NODE_ENV === 'test') return 'test';
-  if (EMAIL_MODE === 'console') return 'console';
-  if (EMAIL_MODE === 'resend' || RESEND_API_KEY) return 'resend';
+  const cfg = readConfig();
+  if (cfg.emailMode === 'test' || process.env.NODE_ENV === 'test') return 'test';
+  if (cfg.emailMode === 'console') return 'console';
+  if (cfg.emailMode === 'smtp') return 'smtp';
+  if (cfg.emailMode === 'resend') return 'resend';
+  if (cfg.smtpHost || cfg.smtpService || (cfg.smtpUser && cfg.smtpPass)) return 'smtp';
+  if (cfg.resendApiKey) return 'resend';
   return 'console';
+}
+
+function resolveSmtpConfig() {
+  const cfg = readConfig();
+  const isGmailUser = /@(gmail|googlemail)\.com$/i.test(cfg.smtpUser);
+  const host = cfg.smtpHost || (!cfg.smtpService && isGmailUser ? 'smtp.gmail.com' : '');
+
+  if (!host && !cfg.smtpService) {
+    throw new Error(
+      'SMTP email delivery is not configured. Set SMTP_HOST (or SMTP_SERVICE), SMTP_USER, and SMTP_PASS.'
+    );
+  }
+  if ((host === 'smtp.gmail.com' || cfg.smtpService) && (!cfg.smtpUser || !cfg.smtpPass)) {
+    throw new Error('SMTP email delivery is not configured. Set SMTP_USER and SMTP_PASS.');
+  }
+  if (cfg.smtpUser && !cfg.smtpPass) {
+    throw new Error('SMTP email delivery is not configured. Set SMTP_PASS.');
+  }
+
+  const secure =
+    cfg.smtpSecure === 'true'
+      ? true
+      : cfg.smtpSecure === 'false'
+        ? false
+        : cfg.smtpPort === 465;
+  const port = cfg.smtpPort || (secure ? 465 : 587);
+  const from = cfg.mailFrom || (cfg.smtpUser ? `Election System <${cfg.smtpUser}>` : '');
+  if (!from) {
+    throw new Error('SMTP email delivery is not configured. Set MAIL_FROM or SMTP_USER.');
+  }
+
+  const transportOptions = {
+    ...(cfg.smtpService ? { service: cfg.smtpService } : { host, port, secure }),
+    ...(cfg.smtpUser ? { auth: { user: cfg.smtpUser, pass: cfg.smtpPass } } : {}),
+    connectionTimeout: cfg.timeoutMs,
+    greetingTimeout: cfg.timeoutMs,
+    socketTimeout: cfg.timeoutMs
+  };
+
+  return { from, transportOptions };
+}
+
+function getSmtpTransport(transportOptions) {
+  const key = JSON.stringify(transportOptions);
+  if (cachedTransport && cachedTransportKey === key) {
+    return cachedTransport;
+  }
+  const nodemailer = require('nodemailer');
+  cachedTransport = nodemailer.createTransport(transportOptions);
+  cachedTransportKey = key;
+  return cachedTransport;
 }
 
 function escapeHtml(value) {
@@ -59,17 +127,25 @@ async function deliver({ to, subject, text, html, code, purpose }) {
     console.log(`[email:${purpose || 'message'}] to=${to} subject="${subject}" code=${code || ''}`);
     return { delivered: true, mode };
   }
-  if (!RESEND_API_KEY || !MAIL_FROM) {
+  if (mode === 'smtp') {
+    const { from, transportOptions } = resolveSmtpConfig();
+    const transporter = getSmtpTransport(transportOptions);
+    await transporter.sendMail({ from, to, subject, text, html });
+    return { delivered: true, mode };
+  }
+
+  const cfg = readConfig();
+  if (!cfg.resendApiKey || !cfg.mailFrom) {
     throw new Error('Email delivery is not configured. Set RESEND_API_KEY and MAIL_FROM.');
   }
   const response = await fetch('https://api.resend.com/emails', {
     method: 'POST',
     headers: {
-      Authorization: `Bearer ${RESEND_API_KEY}`,
+      Authorization: `Bearer ${cfg.resendApiKey}`,
       'Content-Type': 'application/json'
     },
-    body: JSON.stringify({ from: MAIL_FROM, to: [to], subject, text, html }),
-    signal: AbortSignal.timeout(EMAIL_TIMEOUT_MS)
+    body: JSON.stringify({ from: cfg.mailFrom, to: [to], subject, text, html }),
+    signal: AbortSignal.timeout(cfg.timeoutMs)
   });
   if (!response.ok) {
     const detail = await response.text().catch(() => '');
@@ -104,6 +180,7 @@ async function sendVoterCodeEmail({ to, code, fullName, electionTitle }) {
 
 module.exports = {
   deliveryMode,
+  resolveSmtpConfig,
   numericCode,
   sendVerificationEmail,
   sendVoterCodeEmail,

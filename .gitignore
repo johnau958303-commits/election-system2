@@ -3,3 +3,9 @@ data/
 *.log
 .env
 Lecture *.pdf
+*.pptx
+*.docx
+TEAM_DIVISION.txt
+AuChunHo_*.md
+COMP3500SEF_*
+FIX_SUMMARY.md
