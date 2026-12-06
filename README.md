@@ -1,12 +1,14 @@
 # Election Management & Voting System
 
-A small, self-contained election platform for a school, club or organization. It provides registration with immediate account activation, optional Google Sign-In, candidate nominations, per-election voter rolls used as an email allowlist, single-round and two-round voting, live counting, result publishing, and an administrator console.
+A small, self-contained election platform for a school, club or organization. It provides two-step registration with an emailed six-digit verification code, optional Google Sign-In, candidate nominations, per-election voter rolls used as an email allowlist, single-round and two-round voting, live counting, result publishing, and an administrator console.
 
 The server is Node.js + Express 5, persistence is SQLite through the built-in `node:sqlite` module, and the browser client is a vanilla HTML/CSS/JavaScript single-page application.
 
 ## Features
 
-- Registration with a verification code and cookie-based sessions
+- Two-step registration: account details, then a code-only verification screen
+- Six-digit verification codes sent by email (Gmail SMTP or Resend), with a console fallback for local demos
+- Codes are single-use, allow five attempts, and expire after 24 hours or a server restart
 - Optional Google Sign-In with verified-email account linking
 - Role-based access control for voters and administrators (administrators cannot apply as candidates or vote)
 - Election setup with nomination, voting, and result dates
@@ -34,7 +36,8 @@ The server is Node.js + Express 5, persistence is SQLite through the built-in `n
 ## Quick start
 
 ```powershell
-npm install
+copy .env.example .env   # optional: fill in Gmail SMTP values
+npm ci
 npm start
 ```
 
@@ -48,7 +51,7 @@ The database is created automatically at `data/election.db` when the app starts.
 |---|---|---|
 | `admin` | `Admin1234!` | Administrator |
 
-After voters enter their details and select **Create account**, the website opens the verification screen. The server prints a line such as `Verification Code : 123456 (student@example.com)`. The administrator sends the code to that address manually. The voter enters the code to finish signup. Codes expire after 24 hours or a server restart and can be used once. Keep the terminal output private. Demo elections use open voting by default. Administrators can switch an election to voter-roll mode and import a CSV with `external_id,full_name,email`; only accounts using those email addresses may vote.
+After voters enter their details and select **Create account**, the website opens a code-only verification screen. The server emails a six-digit code **and** prints a line such as `Verification Code : 123456 (student@example.com)` in the terminal for local demos. The account is created only after the correct code is entered. Codes are single-use, allow five attempts, and expire after 24 hours or a server restart. Rate limits apply: one request per email per minute, five code emails per hour, and 30 registrations per IP per hour. Keep the terminal output private. Demo elections use open voting by default. Administrators can switch an election to voter-roll mode and import a CSV with `external_id,full_name,email`; only accounts using those email addresses may vote.
 
 The **Admin demo** button is shown only when `DEMO_MODE=true`. Normal administrator login works without it.
 
@@ -59,7 +62,29 @@ npm start
 
 ### Email
 
-No email is sent by the current flows. Registration codes are printed in the server terminal for manual delivery, and voter-roll elections use an email allowlist, so no SMTP, Gmail or Resend configuration is required. The optional mail delivery settings can be configured via environment variables if needed.
+Verification codes are delivered by email when `EMAIL_MODE` is `smtp` or `resend`. Without credentials the app falls back to `console` mode, which prints the code to the terminal (and to `%LOCALAPPDATA%\ElectionSystem\logs\server.out.log` when started with `start-public.cmd`).
+
+**Gmail SMTP** works without a custom domain and can send to any recipient:
+
+```env
+EMAIL_MODE=smtp
+SMTP_SERVICE=gmail
+SMTP_USER=your-email@gmail.com
+SMTP_PASS=your-16-char-app-password
+MAIL_FROM="Election System <your-email@gmail.com>"
+```
+
+Generate the app password at <https://myaccount.google.com/apppasswords> after enabling 2-Step Verification.
+
+**Resend** requires a verified domain before it can send to arbitrary recipients:
+
+```env
+EMAIL_MODE=resend
+RESEND_API_KEY=re_your_api_key
+MAIL_FROM="Election System <noreply@your-domain.example>"
+```
+
+Copy [`.env.example`](.env.example) to `.env` and fill in your own values. `.env` is git-ignored and loaded at startup; existing shell variables take precedence.
 
 ### Google Sign-In
 
@@ -100,11 +125,11 @@ Google accounts must have a verified email address. An existing local account wi
 | `PUBLIC_BASE_URL` | unset | Fixed HTTPS origin used for Google OAuth callbacks |
 | `GOOGLE_CLIENT_ID` / `GOOGLE_CLIENT_SECRET` | unset | Google OAuth credentials; hides Google login when unset |
 | `GOOGLE_REDIRECT_URI` | derived | Overrides the Google callback URL |
-| `EMAIL_MODE` | unset | Optional mail delivery mode (`smtp`, `resend`, `console`, `test`); unused by the current flows |
+| `EMAIL_MODE` | `console` fallback | Mail delivery: `smtp`, `resend`, `console`, or `test`; falls back to `console` when credentials are missing |
 | `EMAIL_TIMEOUT_MS` | `10000` | Timeout for the optional SMTP or Resend delivery request |
 | `MAIL_FROM` | derived/unset | Optional sender name and address |
 | `SMTP_HOST` / `SMTP_PORT` / `SMTP_SECURE` | `587` / `false` | Optional SMTP server host, port, and TLS flag |
-| `SMTP_USER` / `SMTP_PASS` / `SMTP_SERVICE` | unset | Optional SMTP credentials |
+| `SMTP_USER` / `SMTP_PASS` / `SMTP_SERVICE` | unset | SMTP credentials and optional nodemailer service name, e.g. `gmail` |
 | `RESEND_API_KEY` | unset | Optional Resend API key |
 | `VOTER_CODE_SECRET` | dev fallback | Reserved secret for code hashing; required in production for backward compatibility |
 | `EMAIL_CODE_SECRET` | falls back | Optional separate secret for verification code hashes |
@@ -131,7 +156,7 @@ Open elections do not use the roll. Any verified voter account may vote once per
 |   |-- app.js              Express app, middleware, router mounting
 |   |-- auth.js             Password hashing, sessions, guards, origin check
 |   |-- google.js           Google OAuth client, PKCE and account linking
-|   |-- mailer.js           Optional email delivery helpers (not used by current flows)
+|   |-- mailer.js           Email delivery (SMTP, Resend) with console/test fallback
 |   |-- voter-codes.js      Reserved code helpers (not used for voting)
 |   |-- db.js               SQLite schema, connections, time helpers, transactions
 |   |-- helpers.js          Serialization, eligibility, counting, status logic
@@ -171,7 +196,7 @@ npm test
 npm run test:coverage
 ```
 
-The suite covers registration and immediate login, duplicate email/username handling, session guards, election setup, role enforcement, nomination review, open voting, voter-roll email matching and revocation, voting restrictions, duplicate prevention, ties, two-round advancement, multi-seat publishing, invalid stage transitions, SQLite persistence, security headers, picture URL hardening, audit-log access, the production demo guard, and the health endpoint.
+The suite covers two-step signup with valid, invalid, missing and reused codes, duplicate email/username handling, session guards, election setup, role enforcement, nomination review, open voting, voter-roll email matching and revocation, voting restrictions, duplicate prevention, ties, two-round advancement, multi-seat publishing, invalid stage transitions, SQLite persistence, security headers, picture URL hardening, audit-log access, the production demo guard, and the health endpoint. It currently runs 44 automated tests (30 API integration plus 14 unit tests).
 
 ## Security notes
 
@@ -181,6 +206,8 @@ This project is suitable for coursework and controlled demonstrations. Before us
 - Set a long random `VOTER_CODE_SECRET` (and optionally `EMAIL_CODE_SECRET`), `RESEND_API_KEY`, `MAIL_FROM`, and Google OAuth variables.
 - Serve the app over HTTPS and set `TRUST_PROXY=1` when it runs behind a trusted reverse proxy or tunnel.
 - The in-memory rate limits (login, registration, verification, nominations) are per process; use a shared limiter if running multiple instances.
+- Pending signups and their codes are held in memory: a server restart invalidates every unfinished registration. Use a database or Redis if multi-instance deployments are needed.
+- Keep `.env` out of version control. If a Gmail app password or Resend key is exposed, revoke and regenerate it immediately.
 - Security headers (CSP, HSTS in production, frame and MIME protections) and `Cache-Control: no-store` on API responses are set by default.
 - Use voter-roll mode (email allowlist) for elections that need an official eligibility list. Open voting makes every verified account eligible automatically.
 - Administrator actions and result publication are audit-logged and visible in the election management page.
