@@ -1,0 +1,299 @@
+================================================================
+COMP3500SEF GROUP 45 — 報告修改指引 (Report Update Guide)
+檔案: COMP3500SEF_Group45_Revised_Report_With_42_Tests.docx
+對照版本: commit 3d3f385 + 工作區未提交改動
+================================================================
+
+用法:
+  1. 用 Word 開 .docx。
+  2. Ctrl+F 貼上下面「搵呢句 / Find」欄嘅文字（唔使包引號）。
+  3. 改成「改為 / Replace with」欄嘅文字。
+  4. 全部改完，最後做最底「最後檢查」。
+
+提示: 文件用彎引號（’ “ ” —），搵唔到時試下只用句中間一段。
+
+
+================================================================
+A. 最重要嘅事實差異（改報告前先睇）
+================================================================
+1. 註冊電郵驗證碼已完全刪除：註冊即刻啟用帳號並登入。
+   - /api/auth/verify-email 同 /api/auth/resend-verification 已不存在。
+   - 登入唔會再被 EMAIL_NOT_VERIFIED 阻擋。
+   - 前端已無「Verify your email」頁。
+
+2. 選民名冊由「一次性投票碼」改為「電郵白名單」：
+   - 唔會再產生、寄出或輸入任何投票碼。
+   - 投票資格 = 登入帳號嘅 email 對中 voter_roll.email。
+   - 匯入 CSV 唔再寄信；resend 端點已刪除；revoke 變成「移出名單」。
+   - voter_roll.code_hash 仍存在（NOT NULL + unique），但只存隨機佔位值，永不用於投票。
+   - email_status / last_sent_at 仍存在，但唔再寫入、唔再顯示。
+
+3. 測試由 42 個變成 44 個（新增 T43、T44）。
+
+4. 現時完全冇任何流程會寄 Email。server/mailer.js 同
+   server/voter-codes.js 仍保留，但註冊／投票流程唔再用。
+
+5. 以上改動仍然係「未 commit」。改完報告後要 commit，
+   再把報告內所有 3d3f385 換成新 hash。
+
+
+================================================================
+B. 逐項修改清單（由頭到尾）
+================================================================
+
+----------------------------------------------------------------
+[1] 檔名
+----------------------------------------------------------------
+現時: COMP3500SEF_Group45_Revised_Report_With_42_Tests.docx
+改為: COMP3500SEF_Group45_Revised_Report_With_44_Tests.docx
+（另存新檔，保留舊檔）
+
+----------------------------------------------------------------
+[2] 目錄 (Table of Contents)
+----------------------------------------------------------------
+搵: Automated Test Catalogue (T01–T42)
+改為: Automated Test Catalogue (T01–T44)
+
+----------------------------------------------------------------
+[3] 第 1 節 Introduction — Requirements index
+----------------------------------------------------------------
+搵: R11 Voter-roll codes.
+改為: R11 Voter-roll allowlist.
+
+----------------------------------------------------------------
+[4] 第 4 節 Testing and Evaluation — 第一段
+----------------------------------------------------------------
+搵: The submission revision 3d3f385 passed 42 automated tests, with zero failures.
+改為: The submission revision <NEW_HASH> passed 44 automated tests, with zero failures.
+
+----------------------------------------------------------------
+[5] 第 4 節 — Scenario / Observed result 表（Voter eligibility 一行）
+----------------------------------------------------------------
+搵: An ineligible account received HTTP 403. The voter-roll test also rejected a missing code and accepted a matching one.
+改為: An ineligible account received HTTP 403. The voter-roll test rejected an account whose email was not on the roll and accepted a listed account.
+
+（同表其他行唔使改。）
+
+----------------------------------------------------------------
+[6] 第 8 節 GitHub Repository
+----------------------------------------------------------------
+搵: Submission revision 3d3f385.
+改為: Submission revision <NEW_HASH>.
+
+----------------------------------------------------------------
+[7] Appendix A — R11 整行
+----------------------------------------------------------------
+(a) 搵: Support per-election voter rolls and account-bound codes.
+    改為: Support per-election voter rolls as an email allowlist.
+
+(b) 同一行 Implementation 欄
+    搵: server/routes/admin.js; server/routes/votes.js; server/mailer.js
+    改為: server/routes/admin.js; server/routes/votes.js
+
+(c) 同一行 Acceptance 欄
+    搵: Match codes to accounts and limit use per round. Live delivery remains unverified. C02.
+    改為: Only listed emails may vote, once per round. C02.
+
+----------------------------------------------------------------
+[8] Appendix B — 圖表前嘅引言
+----------------------------------------------------------------
+搵: Optional sign-in and email services require configuration.
+改為: Optional Google sign-in requires configuration. No email service is required.
+
+----------------------------------------------------------------
+[9] Appendix B — Data Dictionary: users 表標題
+----------------------------------------------------------------
+搵: users  |  Accounts, access roles and identity verification
+改為: users  |  Accounts, access roles and email addresses
+（email_verified 欄位保留，但現時永遠係 1。）
+
+----------------------------------------------------------------
+[10] Appendix B — Data Dictionary: email_verifications 表標題
+----------------------------------------------------------------
+搵: email_verifications  |  Email verification state per user
+改為: email_verifications  |  Legacy email-code table (unused)
+
+喺個表下面加一句（斜體或普通文字都得）:
+  Retained in the schema for backward compatibility. Registration no longer
+  issues codes, and the table is emptied when the server starts.
+
+（欄位列唔使刪。）
+
+----------------------------------------------------------------
+[11] Appendix B — Data Dictionary: voter_roll 表
+----------------------------------------------------------------
+(a) 表標題
+    搵: voter_roll  |  Per-election eligibility and code-use state
+    改為: voter_roll  |  Per-election email allowlist and usage state
+
+(b) 表下面嗰句
+    搵: Unique per election: external_id, lower(email) and code_hash.
+    改為: Unique per election: external_id and lower(email). The legacy
+          code_hash column remains uniquely indexed and stores a random
+          placeholder that is never used for eligibility.
+
+(c) code_hash 欄位（Keys / allowed values 格）加註:
+    Legacy placeholder only; not used for voting.
+
+(d) email_status 同 last_sent_at 欄位加註:
+    Retained but no longer written or displayed.
+
+（欄位列全部保留，唔好刪。）
+
+----------------------------------------------------------------
+[12] Appendix C — 開頭段落
+----------------------------------------------------------------
+搵: The automated suite ran on 1 December 2026 against revision 3d3f385 using Node.js v24.22.3, a temporary SQLite database and a test mail outbox.
+改為: The automated suite ran on <DATE> against revision <NEW_HASH> using Node.js <VERSION> and a temporary SQLite database.
+
+搵: All 42 cases passed, with zero failures or skips.
+改為: All 44 cases passed, with zero failures or skips.
+
+（「test mail outbox」一定要刪，因為現時冇信寄出。
+  Node 版本用你實際跑測試嗰部機嘅版本，例如 v24.22.3。）
+
+----------------------------------------------------------------
+[13] Appendix C — 測試目錄引言
+----------------------------------------------------------------
+搵: The catalogue follows the recorded TAP run for revision 3d3f385 on 1 December 2026.
+改為: The catalogue follows the recorded TAP run for revision <NEW_HASH> on <DATE>.
+
+----------------------------------------------------------------
+[14] Appendix C — C01 Duplicate ballot (Setup)
+----------------------------------------------------------------
+搵: Use a verified and eligible voter.
+改為: Use an eligible voter.
+
+----------------------------------------------------------------
+[15] Appendix C — C02（整段重寫）
+----------------------------------------------------------------
+標題  搵: C02  Eligibility and voter-roll codes
+      改為: C02  Eligibility and voter-roll allowlist
+
+Setup 搵: Setup. Use an explicitly ineligible account for open voting. Set up “Voter Roll Election” with three fictional voters and issue the codes through the test mail outbox.
+      改為: Setup. Use an explicitly ineligible account for open voting. Set up
+            “Voter Roll Election” with three fictional voters and import them as
+            the email allowlist. No codes are issued.
+
+Procedure 搵: Procedure. Try voting as the ineligible account. Try a ballot without a code, then vote with the correct code. Ask a different test account to submit the already bound code.
+          改為: Procedure. Try voting as the ineligible account. Try a ballot from a
+                signed-in account whose email is not on the roll, then vote with a
+                listed account. Repeat the same account’s ballot in the same round.
+                Remove one entry from the roll and try again.
+
+Result 搵: Result. The ineligible account and missing code returned 403. The matching code returned 201. The other account’s use of the bound code returned 403. The test outbox simulated mail delivery.
+       改為: Result. The ineligible account and the unlisted email returned 403
+             (NOT_ELIGIBLE / NOT_ON_VOTER_ROLL). The listed account’s vote returned
+             201. The repeat returned 409 (ALREADY_VOTED). The removed entry then
+             returned 403 (VOTER_ROLL_REVOKED).
+
+----------------------------------------------------------------
+[16] Appendix C — C12 Registration and sign-in
+----------------------------------------------------------------
+(a) Setup
+    搵: Use a registered username and a verified fictional student account.
+    改為: Use a registered username and a registered fictional student account.
+
+(b) Procedure
+    搵: retrieve the authenticated session for the verified account
+    改為: retrieve the authenticated session for that account
+
+(c) Result
+    搵: The verified session returned 200
+    改為: The authenticated session returned 200
+
+----------------------------------------------------------------
+[17] Appendix C — C13 最後一句
+----------------------------------------------------------------
+搵: Live Google sign-in and external email delivery remain untested.
+改為: Live Google sign-in remains untested.
+
+----------------------------------------------------------------
+[18] Appendix C — Automated Test Catalogue: T14
+----------------------------------------------------------------
+搵: email verification is required before login and duplicate emails are blocked
+改為: registration verifies accounts immediately without a code and duplicate emails are blocked
+
+----------------------------------------------------------------
+[19] Appendix C — Automated Test Catalogue: T15
+----------------------------------------------------------------
+搵: voter roll codes bind to the matching account and single-use per round
+    （實際全文: voter roll codes bind to the matching account and are single-use per round）
+改為: voter roll restricts voting to listed emails without any codes
+
+----------------------------------------------------------------
+[20] Appendix C — Automated Test Catalogue: T25
+----------------------------------------------------------------
+搵: unverified accounts are not counted as eligible voters
+改為: newly registered accounts are immediately counted as eligible voters
+
+----------------------------------------------------------------
+[21] Appendix C — Automated Test Catalogue: 新增 T43、T44
+----------------------------------------------------------------
+喺 T42 之後加兩行（格式跟返 T01–T42 個表：編號 / 名稱 / Pass）:
+
+  T43   loadEnv parses BOM-prefixed .env files without overwriting existing env vars   Pass
+
+  T44   mailer detects smtp mode and resolves Gmail/SMTP transport options             Pass
+
+另外兩個標題要改:
+  搵: Appendix C  Automated Test Catalogue (T31–T42)
+  改為: Appendix C  Automated Test Catalogue (T31–T44)
+
+（如果 T01–T15 / T16–T30 標題冇變就唔使改。）
+
+----------------------------------------------------------------
+[22] Appendix D — Future prototype checks: External integrations
+----------------------------------------------------------------
+搵: In configured staging, sign in with a test Google account and confirm delivery of verification and voter-code messages.
+改為: In configured staging, sign in with a test Google account and confirm the
+      signed-in account is created or linked correctly.
+
+----------------------------------------------------------------
+[23] Appendix D — Future prototype checks: Navigation
+----------------------------------------------------------------
+搵: complete a fictional voter-list import.
+改為: complete a fictional voter-list import and confirm that no email or code is
+      required before voting.
+
+----------------------------------------------------------------
+[24] 全份文件搜尋以下字眼，執手尾
+----------------------------------------------------------------
+  one-time code
+  voter code
+  missing code
+  verify-email
+  resend
+  email verification
+  verified (睇下係咪指舊電郵驗證；如果係就刪)
+  42 / T42（只保留真正嘅 T42 測試名）
+
+
+================================================================
+C. 唔需要改（仍然正確）
+================================================================
+- R02, R03, R04, R05, R06, R07, R08, R09, R10, R12, R13
+- C03–C11、C13（除咗最後一句）、T01–T13、T16–T24、T26–T34、T36–T41
+- T35「verification code hashes are bound to the user and server secret」
+  仍然 pass，因為 hashEmailCode 保留（只係未用）。
+- T42「voter codes are normalized, formatted and hashed consistently」
+  仍然 pass，因為 voter-codes.js 保留（只係未用）。
+- 第 6 節 Individual Progress、Appendix E 不變。
+- voter_roll / users / email_verifications 嘅「欄位清單」保留，
+  只改描述（見 [9]–[11]）。
+
+
+================================================================
+D. 改完之後嘅驗證步驟
+================================================================
+1. npm run check      → 應該 pass（20 個 JS 檔）。
+2. npm test           → 應該 44 個測試全部 pass。
+3. 確認報告寫嘅數字（44）同實際輸出一致。
+4. Commit 程式改動，記低新 short hash，然後將報告內所有
+   <NEW_HASH> 換成新 hash（第 4 節、第 8 節、Appendix C 引言）。
+5. 最後喺 Word 再搜一次 [24] 清單，確保冇殘留。
+6. 本機要 stop-public.cmd 再 start-public.cmd，新程式先會生效。
+
+================================================================
+End of guide.
+================================================================

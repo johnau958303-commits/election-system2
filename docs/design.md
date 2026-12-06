@@ -139,10 +139,10 @@ Key constraints:
 | `server/db.js` | Schema, connection, WAL, foreign keys, transactions, time conversion | `initDb`, `getDb`, `closeDb`, `now`, `nowIso`, `toIso`, `transaction` |
 | `server/auth.js` | Password hashing, sessions, guards, origin checks, validation | `hashPassword`, `verifyPassword`, `hashEmailCode`, `attachUser`, `requireAuth`, `requireAdmin`, `validateEmail` |
 | `server/google.js` | Google OAuth, PKCE, ID-token verification, account linking | `googleConfigured`, `oauthClient`, `pkcePair`, `findOrCreateGoogleUser` |
-| `server/mailer.js` | Resend/console/test email delivery | `sendVerificationEmail`, `sendVoterCodeEmail`, `testCodeFor` |
-| `server/voter-codes.js` | One-time code generation and HMAC hashing | `generateVoterCode`, `hashVoterCode`, `normalizeCode` |
+| `server/mailer.js` | Optional email delivery helpers (not used by current flows) | `sendVerificationEmail`, `sendVoterCodeEmail`, `testCodeFor` |
+| `server/voter-codes.js` | Reserved code generation and HMAC hashing helpers | `generateVoterCode`, `hashVoterCode`, `normalizeCode` |
 | `server/helpers.js` | Serialization, candidate selection, status derivation, vote counting, result summaries, audit recording | `serializeElection`, `serializeCandidate`, `countVotes`, `resultSummary`, `electionStatus`, `publicElectionBySlug`, `recordAudit` |
-| `server/routes/auth.js` | Registration, email verification, Google login, logout, session, demo admin | Router |
+| `server/routes/auth.js` | Registration, login, Google login, logout, session, demo admin | Router |
 | `server/routes/elections.js` | Public election, candidate, result, and personal vote APIs | Router |
 | `server/routes/nominations.js` | Nomination creation and editing | Router |
 | `server/routes/votes.js` | Vote casting and personal vote lookup | Router |
@@ -173,11 +173,9 @@ Key constraints:
 
 | Method | Path | Purpose |
 |---|---|---|
-| `GET` | `/api/auth/session` | Current user, demo mode, Google/email configuration |
-| `POST` | `/api/auth/register` | Create an unverified account and email a code |
-| `POST` | `/api/auth/verify-email` | Verify the email code and create a session |
-| `POST` | `/api/auth/resend-verification` | Rotate and resend an email code |
-| `POST` | `/api/auth/login` | Create a session; blocked until email is verified |
+| `GET` | `/api/auth/session` | Current user, demo mode and Google configuration |
+| `POST` | `/api/auth/register` | Create an active account and session immediately |
+| `POST` | `/api/auth/login` | Create a session |
 | `GET` | `/api/auth/google/start` | Start Google OAuth with state and PKCE |
 | `GET` | `/api/auth/google/callback` | Verify Google identity and create/link the account |
 | `POST` | `/api/auth/logout` | Destroy the session |
@@ -201,10 +199,9 @@ Key constraints:
 | `PATCH` | `/api/admin/candidates/:id/status` | Approve, reject, or return |
 | `POST` | `/api/admin/elections/:slug/candidates` | Add an administrator candidate |
 | `PUT` | `/api/admin/candidates/:id` | Edit a candidate |
-| `GET` | `/api/admin/elections/:slug/voter-roll` | List roll entries and delivery/usage summary |
-| `POST` | `/api/admin/elections/:slug/voter-roll/import` | Import CSV-derived voters and email codes |
-| `POST` | `/api/admin/elections/:slug/voter-roll/:id/resend` | Rotate and resend a voter code |
-| `POST` | `/api/admin/elections/:slug/voter-roll/:id/revoke` | Revoke a voter code |
+| `GET` | `/api/admin/elections/:slug/voter-roll` | List roll entries and usage summary |
+| `POST` | `/api/admin/elections/:slug/voter-roll/import` | Import CSV-derived voters into the email allowlist |
+| `POST` | `/api/admin/elections/:slug/voter-roll/:id/revoke` | Remove a voter from the roll |
 | `DELETE` | `/api/admin/elections/:slug/voter-roll` | Clear a roll when no votes exist |
 
 ## 5. Design patterns in use

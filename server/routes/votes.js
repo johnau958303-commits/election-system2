@@ -3,7 +3,6 @@
 const express = require('express');
 const { getDb, now, nowIso } = require('../db');
 const { requireAuth } = require('../auth');
-const { normalizeCode, hashVoterCode } = require('../voter-codes');
 const {
   getElectionBySlug,
   serializeElection,
@@ -26,27 +25,37 @@ function windowFor(election, round) {
   return { open: election.voting_open, close: election.voting_close };
 }
 
-function findVoterRollEntry(election, code) {
-  const normalized = normalizeCode(code);
-  if (!normalized) return null;
+function accountEmail(req) {
+  return String(req.userRow?.email || req.user.email || '')
+    .trim()
+    .toLowerCase();
+}
+
+function findVoterRollEntry(election, email) {
+  if (!email) return null;
   return getDb()
-    .prepare('SELECT * FROM voter_roll WHERE election_id = ? AND code_hash = ?')
-    .get(election.id, hashVoterCode(normalized));
+    .prepare('SELECT * FROM voter_roll WHERE election_id = ? AND lower(email) = lower(?)')
+    .get(election.id, email);
 }
 
 function validateVoterRoll(req, election, round, rollEntry) {
   if (!rollEntry) {
     return {
       status: 403,
-      body: { error: 'That voting code is not valid for this election.', code: 'INVALID_VOTER_CODE' }
+      body: {
+        error:
+          'Your account email is not on the voter roll for this election. Please contact the election administrator.',
+        code: 'NOT_ON_VOTER_ROLL'
+      }
     };
   }
   if (rollEntry.revoked_at) {
     return {
       status: 403,
       body: {
-        error: 'That voting code has been revoked. Please contact the election administrator.',
-        code: 'VOTER_CODE_REVOKED'
+        error:
+          'Your voter roll entry has been revoked. Please contact the election administrator.',
+        code: 'VOTER_ROLL_REVOKED'
       }
     };
   }
@@ -54,30 +63,18 @@ function validateVoterRoll(req, election, round, rollEntry) {
     return {
       status: 403,
       body: {
-        error: 'That voting code is already linked to another account.',
-        code: 'VOTER_CODE_BOUND_TO_OTHER_ACCOUNT'
+        error: 'This voter roll entry is already linked to another account.',
+        code: 'VOTER_ROLL_BOUND_TO_OTHER_ACCOUNT'
       }
     };
-  }
-  if (!rollEntry.bound_user_id) {
-    const accountEmail = String(req.userRow?.email || req.user.email || '').trim().toLowerCase();
-    if (!accountEmail || accountEmail !== String(rollEntry.email).trim().toLowerCase()) {
-      return {
-        status: 403,
-        body: {
-          error: 'Your account email does not match the email on the voter roll for this code.',
-          code: 'VOTER_EMAIL_MISMATCH'
-        }
-      };
-    }
   }
   const usedAt = round === 2 ? rollEntry.round2_used_at : rollEntry.round1_used_at;
   if (usedAt) {
     return {
       status: 409,
       body: {
-        error: 'That voting code has already been used for this round.',
-        code: 'VOTER_CODE_ALREADY_USED'
+        error: 'You have already voted in this round. Each voter may vote once per round.',
+        code: 'ALREADY_VOTED'
       }
     };
   }
@@ -132,14 +129,7 @@ router.post('/elections/:slug/votes', requireAuth, (req, res) => {
 
   let rollEntry = null;
   if (election.voter_mode === 'roll') {
-    const rawCode = String(req.body?.voterCode ?? req.body?.voter_code ?? '').trim();
-    if (!rawCode) {
-      return res.status(403).json({
-        error: 'A one-time voting code is required for this election.',
-        code: 'VOTER_CODE_REQUIRED'
-      });
-    }
-    rollEntry = findVoterRollEntry(election, rawCode);
+    rollEntry = findVoterRollEntry(election, accountEmail(req));
     const rollError = validateVoterRoll(req, election, round, rollEntry);
     if (rollError) return res.status(rollError.status).json(rollError.body);
   }

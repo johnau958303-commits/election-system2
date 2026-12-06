@@ -15,7 +15,6 @@ process.env.NODE_ENV = 'test';
 
 const { createApp } = require('../server/app');
 const { closeDb, getDb } = require('../server/db');
-const { testCodeFor } = require('../server/mailer');
 
 const app = createApp();
 let server;
@@ -109,15 +108,10 @@ async function registerAndLogin(username) {
     }
   });
   assert.equal(registration.status, 201, JSON.stringify(registration.data));
-  assert.equal(registration.data.requiresVerification, true);
-  const code = testCodeFor(email, 'email-verification');
-  assert.ok(code, 'verification code should be available in test email mode');
-  const verification = await request('/api/auth/verify-email', {
-    method: 'POST',
-    body: { email, code }
-  });
-  assert.equal(verification.status, 200, JSON.stringify(verification.data));
-  return verification.cookie;
+  assert.equal(registration.data.requiresVerification, false);
+  assert.equal(registration.data.user.emailVerified, true);
+  assert.ok(registration.cookie, 'session cookie should be set on registration');
+  return registration.cookie;
 }
 
 before(async () => {
@@ -704,66 +698,48 @@ test('13. stage transitions enforce the approved-candidate round rule', async ()
   assert.equal(invalidSingle.data.code, 'ROUND_RULE');
 });
 
-test('14. email verification is required before login and duplicate emails are blocked', async () => {
-  const email = 'pendingverify@school.example';
+test('14. registration verifies accounts immediately without a code and duplicate emails are blocked', async () => {
+  const email = 'directregister@school.example';
   const registration = await request('/api/auth/register', {
     method: 'POST',
     body: {
-      username: 'pendingverify',
+      username: 'directregister',
       password: 'Password123!',
       confirm_password: 'Password123!',
-      full_name: 'Pending Verify',
+      full_name: 'Direct Register',
       email
     }
   });
   assert.equal(registration.status, 201, JSON.stringify(registration.data));
-  assert.equal(registration.data.requiresVerification, true);
-
-  const blockedLogin = await request('/api/auth/login', {
-    method: 'POST',
-    body: { username: 'pendingverify', password: 'Password123!' }
-  });
-  assert.equal(blockedLogin.status, 403);
-  assert.equal(blockedLogin.data.code, 'EMAIL_NOT_VERIFIED');
+  assert.equal(registration.data.requiresVerification, false);
+  assert.equal(registration.data.user.emailVerified, true);
+  assert.ok(registration.cookie);
 
   const duplicateEmail = await request('/api/auth/register', {
     method: 'POST',
     body: {
-      username: 'pendingverify2',
+      username: 'directregister2',
       password: 'Password123!',
       confirm_password: 'Password123!',
-      full_name: 'Pending Verify Two',
+      full_name: 'Direct Register Two',
       email: email.toUpperCase()
     }
   });
   assert.equal(duplicateEmail.status, 409);
 
-  const wrongCode = await request('/api/auth/verify-email', {
-    method: 'POST',
-    body: { email, code: '000000' }
-  });
-  assert.equal(wrongCode.status, 400);
-
-  const code = testCodeFor(email, 'email-verification');
-  const verified = await request('/api/auth/verify-email', {
-    method: 'POST',
-    body: { email, code }
-  });
-  assert.equal(verified.status, 200, JSON.stringify(verified.data));
-  assert.equal(verified.data.user.emailVerified, true);
-
   const login = await request('/api/auth/login', {
     method: 'POST',
-    body: { username: 'pendingverify', password: 'Password123!' }
+    body: { username: 'directregister', password: 'Password123!' }
   });
   assert.equal(login.status, 200);
+  assert.equal(login.data.user.emailVerified, true);
 
   const google = await request('/api/auth/google/start');
   assert.equal(google.status, 503);
   assert.equal(google.data.code, 'GOOGLE_NOT_CONFIGURED');
 });
 
-test('15. voter roll codes bind to the matching account and are single-use per round', async () => {
+test('15. voter roll restricts voting to listed emails without any codes', async () => {
   const election = await createElection({
     electionTitle: 'Voter Roll Election',
     voterMode: 'roll'
@@ -798,35 +774,30 @@ test('15. voter roll codes bind to the matching account and are single-use per r
   assert.equal(imported.status, 200, JSON.stringify(imported.data));
   assert.equal(imported.data.election.voterMode, 'roll');
   assert.equal(imported.data.summary.total, 3);
-  assert.ok(imported.data.voters.every((voter) => !('codeHash' in voter) && !('code' in voter)));
+  assert.ok(imported.data.voters.every((voter) => !('code' in voter) && !('codeHash' in voter)));
 
-  const codeOne = testCodeFor('voterone@school.example', 'voter-code');
-  const codeTwo = testCodeFor('votertwo@school.example', 'voter-code');
-  assert.ok(codeOne);
-  assert.ok(codeTwo);
-
-  const missing = await request(`/api/elections/${election.slug}/votes`, {
+  const notListed = await request(`/api/elections/${election.slug}/votes`, {
     method: 'POST',
-    cookie: voter1Cookie,
+    cookie: studentCookie,
     body: { candidateId: first.id }
   });
-  assert.equal(missing.status, 403);
-  assert.equal(missing.data.code, 'VOTER_CODE_REQUIRED');
+  assert.equal(notListed.status, 403);
+  assert.equal(notListed.data.code, 'NOT_ON_VOTER_ROLL');
 
   const accepted = await request(`/api/elections/${election.slug}/votes`, {
     method: 'POST',
     cookie: voter1Cookie,
-    body: { candidateId: first.id, voterCode: codeOne }
+    body: { candidateId: first.id }
   });
   assert.equal(accepted.status, 201, JSON.stringify(accepted.data));
 
-  const boundElsewhere = await request(`/api/elections/${election.slug}/votes`, {
+  const duplicate = await request(`/api/elections/${election.slug}/votes`, {
     method: 'POST',
-    cookie: thirdVoter,
-    body: { candidateId: first.id, voterCode: codeOne }
+    cookie: voter1Cookie,
+    body: { candidateId: first.id }
   });
-  assert.equal(boundElsewhere.status, 403);
-  assert.equal(boundElsewhere.data.code, 'VOTER_CODE_BOUND_TO_OTHER_ACCOUNT');
+  assert.equal(duplicate.status, 409);
+  assert.equal(duplicate.data.code, 'ALREADY_VOTED');
 
   const secondAccepted = await request(`/api/elections/${election.slug}/votes`, {
     method: 'POST',
@@ -834,7 +805,7 @@ test('15. voter roll codes bind to the matching account and are single-use per r
       method: 'POST',
       body: { username: 'votertwo', password: 'Password123!' }
     }).then((response) => response.cookie),
-    body: { candidateId: first.id, voterCode: codeTwo }
+    body: { candidateId: first.id }
   });
   assert.equal(secondAccepted.status, 201, JSON.stringify(secondAccepted.data));
 
@@ -845,28 +816,21 @@ test('15. voter roll codes bind to the matching account and are single-use per r
   assert.equal(roll.data.summary.bound, 2);
   assert.equal(roll.data.summary.round1Used, 2);
 
-  const rollVoter = roll.data.voters.find((voter) => voter.externalId === 'R001');
-  const resend = await request(
-    `/api/admin/elections/${election.slug}/voter-roll/${rollVoter.id}/resend`,
-    { method: 'POST', cookie: adminCookie }
-  );
-  assert.equal(resend.status, 200, JSON.stringify(resend.data));
-  const rotatedCode = testCodeFor('voterone@school.example', 'voter-code');
-  assert.notEqual(rotatedCode, codeOne);
-
-  const duplicate = await request(`/api/elections/${election.slug}/votes`, {
-    method: 'POST',
-    cookie: voter1Cookie,
-    body: { candidateId: first.id, voterCode: rotatedCode }
-  });
-  assert.equal(duplicate.status, 409);
-
+  const rollVoter = roll.data.voters.find((voter) => voter.externalId === 'R003');
   const revoke = await request(
     `/api/admin/elections/${election.slug}/voter-roll/${rollVoter.id}/revoke`,
     { method: 'POST', cookie: adminCookie }
   );
   assert.equal(revoke.status, 200, JSON.stringify(revoke.data));
   assert.ok(revoke.data.voter.revokedAt);
+
+  const revoked = await request(`/api/elections/${election.slug}/votes`, {
+    method: 'POST',
+    cookie: thirdVoter,
+    body: { candidateId: first.id }
+  });
+  assert.equal(revoked.status, 403);
+  assert.equal(revoked.data.code, 'VOTER_ROLL_REVOKED');
 });
 
 test('16. second-round counts include only advanced finalists', async () => {
@@ -1099,23 +1063,23 @@ test('24. spoofed forwarded hosts do not pass the origin check', async () => {
   assert.equal(blocked.data.code, 'BAD_ORIGIN');
 });
 
-test('25. unverified accounts are not counted as eligible voters', async () => {
+test('25. newly registered accounts are immediately counted as eligible voters', async () => {
   const before = await request('/api/admin/overview', { cookie: adminCookie });
   assert.equal(before.status, 200);
-  const pending = await request('/api/auth/register', {
+  const registered = await request('/api/auth/register', {
     method: 'POST',
     body: {
-      username: 'unverifiedcount',
+      username: 'eligiblecount',
       password: 'Password123!',
       confirm_password: 'Password123!',
-      full_name: 'Unverified Count',
-      email: 'unverifiedcount@school.example'
+      full_name: 'Eligible Count',
+      email: 'eligiblecount@school.example'
     }
   });
-  assert.equal(pending.status, 201, JSON.stringify(pending.data));
+  assert.equal(registered.status, 201, JSON.stringify(registered.data));
   const after = await request('/api/admin/overview', { cookie: adminCookie });
   assert.equal(after.status, 200);
-  assert.equal(after.data.eligibleVoters, before.data.eligibleVoters);
+  assert.equal(after.data.stats.eligibleVoters, before.data.stats.eligibleVoters + 1);
 });
 
 test('26. voter roll imports support swapping email addresses', async () => {

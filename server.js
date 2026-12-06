@@ -1,7 +1,10 @@
 'use strict';
 
+require('./server/env').loadEnv();
+
 const { createApp } = require('./server/app');
 const { closeDb } = require('./server/db');
+const { deliveryMode } = require('./server/mailer');
 
 const port = Number(process.env.PORT) || 3000;
 const host = process.env.HOST || '0.0.0.0';
@@ -9,8 +12,11 @@ const app = createApp();
 
 const server = app.listen(port, host, () => {
   console.log(`Election Management & Voting System running at http://localhost:${port}`);
+  console.log(`Email delivery mode: ${deliveryMode()}`);
   if (process.env.NODE_ENV !== 'production') {
-    console.log('Demo account: admin / Admin1234! (administrator)');
+    console.log('Demo accounts:');
+    console.log('  Administrator: admin   / Admin1234!');
+    console.log('  Student Voter: student / Student1234!');
   }
 });
 

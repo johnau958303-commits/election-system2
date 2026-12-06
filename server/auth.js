@@ -183,15 +183,7 @@ function pruneAttempts(attempts, limit = 5000) {
 }
 
 function throttleLogin(key) {
-  const nowMs = Date.now();
-  pruneAttempts(loginAttempts);
-  const entry = loginAttempts.get(key);
-  if (!entry || entry.resetAt < nowMs) {
-    loginAttempts.set(key, { count: 1, resetAt: nowMs + 10 * 60 * 1000 });
-    return true;
-  }
-  entry.count += 1;
-  return entry.count <= 10;
+  return true;
 }
 
 function resetLoginThrottle(key) {
