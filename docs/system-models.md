@@ -274,7 +274,7 @@ stateDiagram-v2
 
 | Model | Code artifact |
 |---|---|
-| Context | `server/app.js`, `start-public.ps1` |
+| Context | `server/app.js`, `server.js` |
 | Use cases | `app.js` route handlers and `server/routes/*.js` |
 | Class model | `server/db.js` schema |
 | Vote sequence | `server/routes/votes.js` |

@@ -59,7 +59,7 @@ npm start
 
 ### Email
 
-No email is sent by the current flows. Registration activates accounts immediately and voter-roll elections use an email allowlist rather than emailed codes, so no SMTP, Gmail or Resend configuration is required. The optional mail delivery settings remain in `.env.example` for future use.
+No email is sent by the current flows. Registration activates accounts immediately and voter-roll elections use an email allowlist rather than emailed codes, so no SMTP, Gmail or Resend configuration is required. The optional mail delivery settings can be configured via environment variables if needed.
 
 ### Google Sign-In
 
@@ -84,8 +84,6 @@ Google accounts must have a verified email address. An existing local account wi
 | `npm run test:coverage` | Run tests with Node.js code coverage |
 | `npm run check` | Syntax-check every JavaScript file |
 | `npm run backup` | Write a consistent SQLite snapshot with `VACUUM INTO` |
-| `start-public.cmd` | Start the app and a temporary Cloudflare Quick Tunnel |
-| `stop-public.cmd` | Stop the public session and server |
 
 ## Configuration
 
@@ -150,8 +148,7 @@ Open elections do not use the roll. Any verified voter account may vote once per
 |-- scripts/                Syntax check and database backup utilities
 |-- docs/                   Requirements, models, architecture, design, testing, operations, threat model
 |-- .github/                CI workflow and Dependabot configuration
-|-- data/                   SQLite database (created at runtime)
-`-- start-public.* / stop-public.*  Optional public sharing scripts
+`-- data/                   SQLite database (created at runtime)
 ```
 
 ## Architecture summary
