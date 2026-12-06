@@ -95,23 +95,48 @@ async function addCandidate(slug, name = 'Test Candidate') {
   return result.data.candidate;
 }
 
-async function registerAndLogin(username) {
-  const email = `${username}@school.example`;
-  const registration = await request('/api/auth/register', {
-    method: 'POST',
-    body: {
-      username,
-      password: 'Password123!',
-      confirm_password: 'Password123!',
-      full_name: 'Test ' + username,
-      email
+async function startRegistration(details) {
+  const originalInfo = console.info;
+  let line;
+  console.info = (message, ...args) => {
+    if (typeof message === 'string' && message.startsWith('Verification Code : ')) {
+      line = message;
+    } else {
+      originalInfo(message, ...args);
     }
+  };
+  try {
+    const result = await request('/api/auth/register', { method: 'POST', body: details });
+    assert.equal(result.status, 202, JSON.stringify(result.data));
+    assert.equal(result.data.code, undefined);
+    assert.equal(result.data.user, undefined);
+    assert.match(result.cookie, /^emvs_registration=/);
+    const code = line?.slice('Verification Code : '.length, 'Verification Code : '.length + 6);
+    assert.match(code, /^[0-9]{6}$/);
+    assert.equal(line, 'Verification Code : ' + code + ' (' + details.email.toLowerCase() + ')');
+    return { code, cookie: result.cookie };
+  } finally {
+    console.info = originalInfo;
+  }
+}
+
+function verifyRegistration(cookie, code) {
+  return request('/api/auth/register/verify', { method: 'POST', cookie, body: { code } });
+}
+
+async function registerAndLogin(username) {
+  const { code, cookie } = await startRegistration({
+    username,
+    password: 'Password123!',
+    confirm_password: 'Password123!',
+    full_name: 'Test ' + username,
+    email: username + '@school.example'
   });
+  const registration = await verifyRegistration(cookie, code);
   assert.equal(registration.status, 201, JSON.stringify(registration.data));
-  assert.equal(registration.data.requiresVerification, false);
   assert.equal(registration.data.user.emailVerified, true);
-  assert.ok(registration.cookie, 'session cookie should be set on registration');
-  return registration.cookie;
+  assert.match(registration.cookie, /emvs_sid=/);
+  return registration.cookie.split('; ').find((value) => value.startsWith('emvs_sid='));
 }
 
 before(async () => {
@@ -698,22 +723,30 @@ test('13. stage transitions enforce the approved-candidate round rule', async ()
   assert.equal(invalidSingle.data.code, 'ROUND_RULE');
 });
 
-test('14. registration verifies accounts immediately without a code and duplicate emails are blocked', async () => {
+test('14. registration requires the terminal code for that email', async () => {
   const email = 'directregister@school.example';
-  const registration = await request('/api/auth/register', {
-    method: 'POST',
-    body: {
-      username: 'directregister',
-      password: 'Password123!',
-      confirm_password: 'Password123!',
-      full_name: 'Direct Register',
-      email
-    }
+  const details = {
+    username: 'directregister',
+    password: 'Password123!',
+    confirm_password: 'Password123!',
+    full_name: 'Direct Register',
+    email
+  };
+  const { cookie, code } = await startRegistration(details);
+  assert.equal((await verifyRegistration(cookie, '')).status, 400);
+  const wrongCode = code === '000000' ? '000001' : '000000';
+  assert.equal((await verifyRegistration(cookie, wrongCode)).status, 400);
+  assert.equal((await verifyRegistration('', code)).status, 400);
+  assert.equal(getDb().prepare('SELECT id FROM users WHERE email = ?').get(email), undefined);
+  const earlyLogin = await request('/api/auth/login', {
+    method: 'POST', body: { username: details.username, password: details.password }
   });
+  assert.equal(earlyLogin.status, 401);
+  const registration = await verifyRegistration(cookie, code);
   assert.equal(registration.status, 201, JSON.stringify(registration.data));
-  assert.equal(registration.data.requiresVerification, false);
   assert.equal(registration.data.user.emailVerified, true);
-  assert.ok(registration.cookie);
+  assert.match(registration.cookie, /emvs_sid=/);
+  assert.equal((await verifyRegistration(cookie, code)).status, 400);
 
   const duplicateEmail = await request('/api/auth/register', {
     method: 'POST',
@@ -1066,17 +1099,7 @@ test('24. spoofed forwarded hosts do not pass the origin check', async () => {
 test('25. newly registered accounts are immediately counted as eligible voters', async () => {
   const before = await request('/api/admin/overview', { cookie: adminCookie });
   assert.equal(before.status, 200);
-  const registered = await request('/api/auth/register', {
-    method: 'POST',
-    body: {
-      username: 'eligiblecount',
-      password: 'Password123!',
-      confirm_password: 'Password123!',
-      full_name: 'Eligible Count',
-      email: 'eligiblecount@school.example'
-    }
-  });
-  assert.equal(registered.status, 201, JSON.stringify(registered.data));
+  await registerAndLogin('eligiblecount');
   const after = await request('/api/admin/overview', { cookie: adminCookie });
   assert.equal(after.status, 200);
   assert.equal(after.data.stats.eligibleVoters, before.data.stats.eligibleVoters + 1);

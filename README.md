@@ -6,7 +6,7 @@ The server is Node.js + Express 5, persistence is SQLite through the built-in `n
 
 ## Features
 
-- Registration with immediate account activation (no email verification step) and cookie-based sessions
+- Registration with a verification code and cookie-based sessions
 - Optional Google Sign-In with verified-email account linking
 - Role-based access control for voters and administrators (administrators cannot apply as candidates or vote)
 - Election setup with nomination, voting, and result dates
@@ -48,7 +48,7 @@ The database is created automatically at `data/election.db` when the app starts.
 |---|---|---|
 | `admin` | `Admin1234!` | Administrator |
 
-Voters register through the website and can log in immediately; no verification code is required. Demo elections use open voting by default. Administrators can switch an election to voter-roll mode and import a CSV with `external_id,full_name,email`; only accounts using those email addresses may vote.
+After voters enter their details and select **Create account**, the website opens the verification screen. The server prints a line such as `Verification Code : 123456 (student@example.com)`. The administrator sends the code to that address manually. The voter enters the code to finish signup. Codes expire after 24 hours or a server restart and can be used once. Keep the terminal output private. Demo elections use open voting by default. Administrators can switch an election to voter-roll mode and import a CSV with `external_id,full_name,email`; only accounts using those email addresses may vote.
 
 The **Admin demo** button is shown only when `DEMO_MODE=true`. Normal administrator login works without it.
 
@@ -59,7 +59,7 @@ npm start
 
 ### Email
 
-No email is sent by the current flows. Registration activates accounts immediately and voter-roll elections use an email allowlist rather than emailed codes, so no SMTP, Gmail or Resend configuration is required. The optional mail delivery settings can be configured via environment variables if needed.
+No email is sent by the current flows. Registration codes are printed in the server terminal for manual delivery, and voter-roll elections use an email allowlist, so no SMTP, Gmail or Resend configuration is required. The optional mail delivery settings can be configured via environment variables if needed.
 
 ### Google Sign-In
 

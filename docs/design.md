@@ -174,7 +174,8 @@ Key constraints:
 | Method | Path | Purpose |
 |---|---|---|
 | `GET` | `/api/auth/session` | Current user, demo mode and Google configuration |
-| `POST` | `/api/auth/register` | Create an active account and session immediately |
+| `POST` | `/api/auth/register` | Begin signup and print the email and code in the server terminal |
+| `POST` | `/api/auth/register/verify` | Create the account and session after verifying the code |
 | `POST` | `/api/auth/login` | Create a session |
 | `GET` | `/api/auth/google/start` | Start Google OAuth with state and PKCE |
 | `GET` | `/api/auth/google/callback` | Verify Google identity and create/link the account |

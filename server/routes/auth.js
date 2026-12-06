@@ -20,7 +20,7 @@ const {
   validateUsername,
   validateEmail
 } = require('../auth');
-const { deliveryMode } = require('../mailer');
+const { deliveryMode, sendVerificationEmail } = require('../mailer');
 const {
   googleConfigured,
   oauthClient,
@@ -32,6 +32,17 @@ const router = express.Router();
 const GOOGLE_STATE_COOKIE = 'emvs_google_state';
 const GOOGLE_VERIFIER_COOKIE = 'emvs_google_verifier';
 const GOOGLE_COOKIE_PATH = '/api/auth/google';
+const REGISTRATION_CODE_TTL_HOURS = 24;
+const REGISTRATION_CODE_TTL = REGISTRATION_CODE_TTL_HOURS * 60 * 60 * 1000;
+const REGISTRATION_COOKIE = 'emvs_registration';
+const REGISTRATION_COOKIE_PATH = '/api/auth/register';
+const registrationCodes = new Map();
+const registrationCodeKey = crypto.randomBytes(32);
+
+function registrationCodeHash(token, code) {
+  return crypto.createHmac('sha256', registrationCodeKey)
+    .update(token).update('\0').update(code).digest();
+}
 
 function clean(value, max = 200) {
   return String(value ?? '').trim().slice(0, max);
@@ -84,7 +95,7 @@ router.get('/session', (req, res) => {
   });
 });
 
-router.post('/register', async (req, res, next) => {
+router.post('/register', async (req, res) => {
   if (!throttleAction('register', req.ip, 30, 60 * 60 * 1000)) return tooManyRequests(res);
   const db = getDb();
   const body = req.body || {};
@@ -93,7 +104,7 @@ router.post('/register', async (req, res, next) => {
   const confirmPassword = String(body.confirm_password ?? body.confirmPassword ?? '');
   const fullName = clean(body.full_name ?? body.fullName, 80);
   const rawEmail = String(body.email || '').trim();
-  const email = rawEmail ? normalizeEmail(rawEmail) : null;
+  const email = normalizeEmail(rawEmail);
 
   const usernameError = validateUsername(username);
   if (usernameError) return res.status(400).json({ error: usernameError });
@@ -105,15 +116,71 @@ router.post('/register', async (req, res, next) => {
   if (fullName.length < 2) {
     return res.status(400).json({ error: 'Please enter your full name.' });
   }
-  if (email) {
-    const emailError = validateEmail(email);
-    if (emailError) return res.status(400).json({ error: emailError });
-    if (db.prepare('SELECT id FROM users WHERE lower(email) = ?').get(email)) {
-      return res.status(409).json({ error: 'That email address is already registered.' });
-    }
+  const emailError = /\p{C}/u.test(rawEmail) ? 'Please enter a valid email address.' : validateEmail(rawEmail);
+  if (emailError) return res.status(400).json({ error: emailError });
+  if (db.prepare('SELECT id FROM users WHERE lower(email) = ?').get(email) ||
+      db.prepare('SELECT id FROM users WHERE username = ?').get(username)) {
+    return res.status(409).json({ error: 'That username or email is already registered.' });
   }
 
+  if (!throttleAction('registration-code-email', email, 5, 60 * 60 * 1000)) {
+    return tooManyRequests(res);
+  }
+  const now = Date.now();
+  for (const [token, pending] of registrationCodes) {
+    if (pending.expiresAt <= now) {
+      registrationCodes.delete(token);
+    } else if (pending.email === email && now - pending.issuedAt < 60 * 1000) {
+      return res.status(429).json({ error: 'Wait one minute before starting signup again.' });
+    } else if (pending.email === email) {
+      registrationCodes.delete(token);
+    }
+  }
+  const token = crypto.randomBytes(32).toString('base64url');
+  const code = String(crypto.randomInt(0, 1_000_000)).padStart(6, '0');
   const { salt, hash } = hashPassword(password);
+  registrationCodes.set(token, {
+    username, fullName, email, salt, passwordHash: hash,
+    codeHash: registrationCodeHash(token, code),
+    issuedAt: now,
+    expiresAt: now + REGISTRATION_CODE_TTL,
+    attemptsLeft: 5
+  });
+  res.cookie(REGISTRATION_COOKIE, token, {
+    httpOnly: true, sameSite: 'lax', secure: secureCookie(req),
+    maxAge: REGISTRATION_CODE_TTL, path: REGISTRATION_COOKIE_PATH
+  });
+  console.info('Verification Code : ' + code + ' (' + email + ')');
+  try {
+    await sendVerificationEmail({
+      to: email,
+      code,
+      fullName,
+      expiresMinutes: Math.round(REGISTRATION_CODE_TTL / 60000)
+    });
+  } catch (mailError) {
+    console.error('Failed to dispatch verification email:', mailError.message || mailError);
+  }
+  return res.status(202).json({ requiresVerification: true });
+});
+
+router.post('/register/verify', (req, res) => {
+  if (!throttleAction('registration-verify', req.ip, 60, 60 * 60 * 1000)) return tooManyRequests(res);
+  const code = String(req.body?.code ?? '').trim();
+  if (!/^\d{6}$/.test(code)) {
+    return res.status(400).json({ error: 'Enter the six-digit verification code.' });
+  }
+  const token = parseCookies(req.headers.cookie || '')[REGISTRATION_COOKIE];
+  const pending = registrationCodes.get(token);
+  if (!pending || pending.expiresAt <= Date.now() || pending.attemptsLeft === 0) {
+    return res.status(400).json({ error: 'This signup has expired. Return to Create an account to start again.' });
+  }
+  if (!crypto.timingSafeEqual(pending.codeHash, registrationCodeHash(token, code))) {
+    pending.attemptsLeft -= 1;
+    return res.status(400).json({ error: 'That verification code is incorrect.' });
+  }
+  const { username, email, fullName, salt, passwordHash } = pending;
+  const db = getDb();
   let row;
   try {
     const info = db
@@ -123,7 +190,7 @@ router.post('/register', async (req, res, next) => {
            role, is_eligible, created_at)
          VALUES (?, ?, ?, ?, ?, 1, 'local', 'student', 1, ?)`
       )
-      .run(username, hash, salt, fullName, email, nowIso());
+      .run(username, passwordHash, salt, fullName, email, nowIso());
     row = db.prepare('SELECT * FROM users WHERE id = ?').get(Number(info.lastInsertRowid));
   } catch (error) {
     if (String(error.message).includes('UNIQUE')) {
@@ -132,6 +199,10 @@ router.post('/register', async (req, res, next) => {
     throw error;
   }
 
+  registrationCodes.delete(token);
+  res.clearCookie(REGISTRATION_COOKIE, {
+    httpOnly: true, sameSite: 'lax', secure: secureCookie(req), path: REGISTRATION_COOKIE_PATH
+  });
   const session = createSession(row.id);
   setSessionCookie(res, session);
   return res.status(201).json({

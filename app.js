@@ -140,6 +140,7 @@ const pageTitles = {
   home: 'Home',
   login: 'Login',
   register: 'Create an account',
+  'register-verify': 'Verify your account',
   'register-success': 'Registration confirmation',
   dashboard: 'My dashboard',
   elections: 'Election information',
@@ -503,8 +504,18 @@ function login() {
 
 function register() {
   return (
-    heading('Create an account', 'Enter your details to create an account and start voting.') +
+    heading('Create an account', 'Enter your details. You’ll verify your email on the next screen.') +
     `<form class="panel" data-form="register" novalidate><h2 class="panel-title">Account details</h2><div class="formgrid">${field('Full name', 'fullname')}${field('Email address', 'email', 'email', '', true)}${field('Account Name', 'newusername')}${field('Password', 'newpassword', 'password')}${field('Confirm password', 'repeatpassword', 'password')}</div><div class="formfoot"><button class="btn">Create account →</button> ${btn('login', 'Back to login', true)}</div></form>`
+  );
+}
+
+function verifyRegistration() {
+  return (
+    heading('Verify your account', 'Enter the six-digit code from your election administrator. It expires after 24 hours.') +
+    '<form class="panel" data-form="register-verify"><div class="field"><label for="registration-code">Verification code</label>' +
+    '<input id="registration-code" name="code" type="text" inputmode="numeric" autocomplete="one-time-code" pattern="[0-9]{6}" maxlength="6" required></div>' +
+    '<div class="formfoot"><button class="btn">Verify and create account</button> ' +
+    btn('register', 'Back to signup', true) + '</div></form>'
   );
 }
 
@@ -1386,7 +1397,7 @@ function voterRollPage() {
     heading('Voter roll', election.title + ' · ' + (election.voterMode === 'roll' ? 'Email allowlist' : 'Open voting')) +
     tabs +
     `<div class="stats"><div class="stat"><small>On the roll</small><b>${summary.active}</b><span>${summary.revoked} removed</span></div><div class="stat"><small>Voted</small><b>${summary.round1Used}</b><span>${summary.round2Used} in round 2</span></div><div class="stat"><small>Total entries</small><b>${summary.total}</b><span>${summary.bound} linked accounts</span></div></div>` +
-    `<div class="panel"><div class="section-head"><h2>Import voter roll</h2>${badge('CSV', 'green')}</div><p class="compact-copy">Upload a CSV with the columns <b>external_id, full_name, email</b>. Only these email addresses will be allowed to vote in this election. No codes or emails are sent — voters simply register and log in with the listed email address.</p><div class="formgrid"><div class="field full"><label for="voterRollFile">CSV file</label><input id="voterRollFile" type="file" accept=".csv,text/csv"></div></div><div class="actions"><button class="btn" type="button" data-action="import-voter-roll">Import voter roll</button>${summary.total ? '<button class="btn secondary" type="button" data-action="clear-voter-roll">Clear voter roll</button>' : ''}</div></div>` +
+    `<div class="panel"><div class="section-head"><h2>Import voter roll</h2>${badge('CSV', 'green')}</div><p class="compact-copy">Upload a CSV with the columns <b>external_id, full_name, email</b>. Only these email addresses will be allowed to vote in this election. Voters register with the listed email address. The administrator provides the registration verification code.</p><div class="formgrid"><div class="field full"><label for="voterRollFile">CSV file</label><input id="voterRollFile" type="file" accept=".csv,text/csv"></div></div><div class="actions"><button class="btn" type="button" data-action="import-voter-roll">Import voter roll</button>${summary.total ? '<button class="btn secondary" type="button" data-action="clear-voter-roll">Clear voter roll</button>' : ''}</div></div>` +
     `<div class="panel"><div class="section-head"><h2>Voters</h2>${badge(summary.total + ' entries')}</div><div class="table-scroll"><table><thead><tr><th>Voter</th><th>Email</th><th>Status</th><th>Voted in</th><th>Actions</th></tr></thead><tbody>${rows || '<tr><td colspan="5">No voters have been imported.</td></tr>'}</tbody></table></div></div>`
   );
 }
@@ -1837,6 +1848,9 @@ function paint(route, q) {
     case 'register':
       html = register();
       break;
+    case 'register-verify':
+      html = verifyRegistration();
+      break;
     case 'register-success':
       html = success('register');
       break;
@@ -1992,7 +2006,7 @@ async function handleSubmit(event) {
         notify('The two passwords do not match.');
         return;
       }
-      const result = await api('/api/auth/register', {
+      await api('/api/auth/register', {
         method: 'POST',
         body: {
           username: data.newusername,
@@ -2002,7 +2016,15 @@ async function handleSubmit(event) {
           email: data.email
         }
       });
-      state.registeredUsername = data.newusername;
+      location.hash = 'register-verify';
+      return;
+    }
+    if (type === 'register-verify') {
+      const result = await api('/api/auth/register/verify', {
+        method: 'POST',
+        body: { code: data.code }
+      });
+      state.registeredUsername = result.user.username;
       state.user = result.user;
       notify(result.message || 'Account created. You are now logged in.');
       location.hash = result.user.role === 'admin' ? 'admin' : 'dashboard';
