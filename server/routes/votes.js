@@ -1,7 +1,7 @@
 'use strict';
 
 const express = require('express');
-const { getDb, now, nowIso } = require('../db');
+const { getDb, now, nowIso, transaction } = require('../db');
 const { requireAuth } = require('../auth');
 const {
   getElectionBySlug,
@@ -112,98 +112,138 @@ router.post('/elections/:slug/votes', requireAuth, (req, res) => {
     });
   }
 
-  const period = windowFor(election, round);
-  const current = now();
-  if (period.open && current < new Date(period.open)) {
-    return res.status(403).json({
-      error: 'The voting period has not started yet.',
-      code: 'VOTING_NOT_OPEN'
-    });
-  }
-  if (period.close && current > new Date(period.close)) {
-    return res.status(403).json({
-      error: 'The voting period has ended.',
-      code: 'VOTING_CLOSED'
-    });
-  }
-
-  let rollEntry = null;
-  if (election.voter_mode === 'roll') {
-    rollEntry = findVoterRollEntry(election, accountEmail(req));
-    const rollError = validateVoterRoll(req, election, round, rollEntry);
-    if (rollError) return res.status(rollError.status).json(rollError.body);
+  if (!election.stage_override) {
+    const period = windowFor(election, round);
+    const current = now();
+    if (period.open && current < new Date(period.open)) {
+      return res.status(403).json({
+        error: 'The voting period has not started yet.',
+        code: 'VOTING_NOT_OPEN'
+      });
+    }
+    if (period.close && current > new Date(period.close)) {
+      return res.status(403).json({
+        error: 'The voting period has ended.',
+        code: 'VOTING_CLOSED'
+      });
+    }
   }
 
   const candidateId = Number(req.body?.candidateId);
-  const candidate = db
-    .prepare("SELECT * FROM candidates WHERE id = ? AND election_id = ? AND status = 'approved'")
-    .get(candidateId, election.id);
-  if (!candidate) {
+  if (!Number.isInteger(candidateId) || candidateId <= 0) {
     return res.status(400).json({ error: 'Choose a valid candidate for this election.' });
   }
-  if (round === 2 && !candidate.advanced) {
-    return res
-      .status(400)
-      .json({ error: 'That candidate did not advance to the second round.' });
-  }
 
-  const existing = db
-    .prepare('SELECT id FROM votes WHERE election_id = ? AND voter_id = ? AND round = ?')
-    .get(election.id, req.user.id, round);
-  if (existing) {
-    return res.status(409).json({
-      error: 'You have already voted in this election. Each voter may vote once per round.',
-      code: 'ALREADY_VOTED'
-    });
-  }
-
+  const votedAt = nowIso();
   try {
-    db.exec('BEGIN IMMEDIATE');
-    if (rollEntry) {
-      const current = db
-        .prepare('SELECT * FROM voter_roll WHERE id = ?')
-        .get(rollEntry.id);
-      const rollError = validateVoterRoll(req, election, round, current);
-      if (rollError) {
-        db.exec('ROLLBACK');
-        return res.status(rollError.status).json(rollError.body);
+    const outcome = transaction((txDb) => {
+      const freshElection = txDb
+        .prepare('SELECT * FROM elections WHERE id = ?')
+        .get(election.id);
+      if (!freshElection) {
+        return { status: 404, body: { error: 'Election not found.' } };
       }
-      const usedColumn = round === 2 ? 'round2_used_at' : 'round1_used_at';
-      db.prepare(
-        `UPDATE voter_roll
-            SET bound_user_id = COALESCE(bound_user_id, ?),
-                bound_at = COALESCE(bound_at, ?),
-                ${usedColumn} = ?,
-                updated_at = ?
-          WHERE id = ?`
-      ).run(req.user.id, nowIso(), nowIso(), nowIso(), rollEntry.id);
+      if (freshElection.round_mode === 'two') {
+        if (
+          (round === 1 && freshElection.stage !== 'First round') ||
+          (round === 2 && freshElection.stage !== 'Second round')
+        ) {
+          return {
+            status: 403,
+            body: { error: 'Voting is not open for this round.', code: 'WRONG_ROUND' }
+          };
+        }
+      } else if (freshElection.stage !== 'Voting open') {
+        return {
+          status: 403,
+          body: { error: 'Voting is not open for this election.', code: 'VOTING_NOT_OPEN' }
+        };
+      }
+
+      const candidate = txDb
+        .prepare("SELECT * FROM candidates WHERE id = ? AND election_id = ? AND status = 'approved'")
+        .get(candidateId, freshElection.id);
+      if (!candidate) {
+        return { status: 400, body: { error: 'Choose a valid candidate for this election.' } };
+      }
+      if (round === 2 && !candidate.advanced) {
+        return {
+          status: 400,
+          body: { error: 'That candidate did not advance to the second round.' }
+        };
+      }
+
+      let currentRoll = null;
+      if (freshElection.voter_mode === 'roll') {
+        currentRoll = findVoterRollEntry(freshElection, accountEmail(req));
+        const rollError = validateVoterRoll(req, freshElection, round, currentRoll);
+        if (rollError) return rollError;
+      }
+
+      const existing = txDb
+        .prepare('SELECT id FROM votes WHERE election_id = ? AND voter_id = ? AND round = ?')
+        .get(freshElection.id, req.user.id, round);
+      if (existing) {
+        return {
+          status: 409,
+          body: {
+            error: 'You have already voted in this election. Each voter may vote once per round.',
+            code: 'ALREADY_VOTED'
+          }
+        };
+      }
+
+      if (currentRoll) {
+        const usedColumn = round === 2 ? 'round2_used_at' : 'round1_used_at';
+        txDb
+          .prepare(
+            `UPDATE voter_roll
+                SET bound_user_id = COALESCE(bound_user_id, ?),
+                    bound_at = COALESCE(bound_at, ?),
+                    ${usedColumn} = ?,
+                    updated_at = ?
+              WHERE id = ?`
+          )
+          .run(req.user.id, votedAt, votedAt, votedAt, currentRoll.id);
+      }
+
+      const info = txDb
+        .prepare(
+          `INSERT INTO votes
+            (election_id, round, voter_id, candidate_id, voter_roll_id, created_at)
+           VALUES (?, ?, ?, ?, ?, ?)`
+        )
+        .run(
+          freshElection.id,
+          round,
+          req.user.id,
+          candidate.id,
+          currentRoll ? currentRoll.id : null,
+          votedAt
+        );
+      return {
+        status: 201,
+        voteId: Number(info.lastInsertRowid),
+        election: freshElection,
+        candidate
+      };
+    });
+
+    if (outcome.status !== 201) {
+      return res.status(outcome.status).json(outcome.body);
     }
-    const info = db
-      .prepare(
-        `INSERT INTO votes
-          (election_id, round, voter_id, candidate_id, voter_roll_id, created_at)
-         VALUES (?, ?, ?, ?, ?, ?)`
-      )
-      .run(
-        election.id,
-        round,
-        req.user.id,
-        candidate.id,
-        rollEntry ? rollEntry.id : null,
-        nowIso()
-      );
-    db.exec('COMMIT');
-    const voteId = Number(info.lastInsertRowid);
+
+    const { voteId, election: finalElection, candidate } = outcome;
     res.status(201).json({
       vote: {
         id: voteId,
         reference: `VOTE-${String(voteId).padStart(6, '0')}`,
-        electionId: election.id,
-        electionTitle: election.title,
-        electionSlug: election.slug,
+        electionId: finalElection.id,
+        electionTitle: finalElection.title,
+        electionSlug: finalElection.slug,
         round,
         roundLabel:
-          election.round_mode === 'two'
+          finalElection.round_mode === 'two'
             ? round === 2
               ? 'Second round'
               : 'First round'
@@ -212,17 +252,12 @@ router.post('/elections/:slug/votes', requireAuth, (req, res) => {
         candidateName: candidate.name,
         candidateInitials: candidate.initials,
         status: 'Accepted',
-        createdAt: nowIso()
+        createdAt: votedAt
       },
-      election: serializeElection(election),
+      election: serializeElection(finalElection),
       candidate: serializeCandidate(candidate)
     });
   } catch (error) {
-    try {
-      db.exec('ROLLBACK');
-    } catch (_) {
-      /* no active transaction */
-    }
     if (String(error.message).includes('UNIQUE')) {
       return res.status(409).json({
         error: 'You have already voted in this election. Each voter may vote once per round.',

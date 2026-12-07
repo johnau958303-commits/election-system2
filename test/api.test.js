@@ -1196,6 +1196,293 @@ test('30. audit log is admin-only and records election changes', async () => {
   assert.equal(created.electionTitle, election.title);
 });
 
+test('31. manual stage jumps ignore assigned dates for nominations, voting, round 2 and reopening', async () => {
+  const future = await createElection({
+    electionTitle: 'Future Scheduled Election',
+    entryMode: 'students',
+    stage: 'Draft',
+    nomOpen: iso(5),
+    nomClose: iso(8),
+    voteOpen: iso(10),
+    voteClose: iso(15),
+    publishAt: iso(16)
+  });
+
+  const openNom = await request(`/api/admin/elections/${future.slug}/stage`, {
+    method: 'PATCH',
+    cookie: adminCookie,
+    body: { stage: 'Nominations open' }
+  });
+  assert.equal(openNom.status, 200, JSON.stringify(openNom.data));
+  assert.equal(openNom.data.election.status, 'nominations_open');
+  assert.equal(openNom.data.election.stageOverride, true);
+
+  const nom = await request(`/api/elections/${future.slug}/nominations`, {
+    method: 'POST',
+    cookie: studentCookie,
+    body: {
+      candidateName: 'Future Nominee',
+      candidateMember: 'FUT-01',
+      introduction: 'Ready now',
+      manifesto: 'Point A',
+      campaign: 'Now',
+      declaration: true
+    }
+  });
+  assert.equal(nom.status, 201, JSON.stringify(nom.data));
+
+  const approve = await request(`/api/admin/candidates/${nom.data.candidate.id}/status`, {
+    method: 'PATCH',
+    cookie: adminCookie,
+    body: { status: 'approved' }
+  });
+  assert.equal(approve.status, 200, JSON.stringify(approve.data));
+
+  const openVote = await request(`/api/admin/elections/${future.slug}/stage`, {
+    method: 'PATCH',
+    cookie: adminCookie,
+    body: { stage: 'Voting open' }
+  });
+  assert.equal(openVote.status, 200, JSON.stringify(openVote.data));
+  assert.equal(openVote.data.election.status, 'voting_open');
+
+  const vote = await request(`/api/elections/${future.slug}/votes`, {
+    method: 'POST',
+    cookie: voter1Cookie,
+    body: { candidateId: nom.data.candidate.id }
+  });
+  assert.equal(vote.status, 201, JSON.stringify(vote.data));
+
+  const closed = await request(`/api/admin/elections/${future.slug}/stage`, {
+    method: 'PATCH',
+    cookie: adminCookie,
+    body: { stage: 'Voting closed' }
+  });
+  assert.equal(closed.status, 200, JSON.stringify(closed.data));
+
+  const published = await request(`/api/admin/elections/${future.slug}/stage`, {
+    method: 'PATCH',
+    cookie: adminCookie,
+    body: { stage: 'Results published' }
+  });
+  assert.equal(published.status, 200, JSON.stringify(published.data));
+
+  const duplicatePublish = await request(`/api/admin/elections/${future.slug}/publish`, {
+    method: 'POST',
+    cookie: adminCookie,
+    body: {}
+  });
+  assert.equal(duplicatePublish.status, 409);
+  assert.equal(duplicatePublish.data.code, 'ALREADY_PUBLISHED');
+
+  const reopened = await request(`/api/admin/elections/${future.slug}/stage`, {
+    method: 'PATCH',
+    cookie: adminCookie,
+    body: { stage: 'Voting open' }
+  });
+  assert.equal(reopened.status, 200, JSON.stringify(reopened.data));
+  assert.equal(reopened.data.election.status, 'voting_open');
+  assert.equal(reopened.data.election.published, false);
+
+  const twoRound = await createElection({
+    electionTitle: 'Future Two Round Election',
+    stage: 'Draft',
+    voteOpen: iso(10),
+    voteClose: iso(12),
+    round2Open: iso(20),
+    round2Close: iso(25)
+  });
+  for (let i = 0; i < 9; i += 1) {
+    await addCandidate(twoRound.slug, `Jump Finalist ${i + 1}`);
+  }
+  const r1 = await request(`/api/admin/elections/${twoRound.slug}/stage`, {
+    method: 'PATCH',
+    cookie: adminCookie,
+    body: { stage: 'First round' }
+  });
+  assert.equal(r1.status, 200, JSON.stringify(r1.data));
+  assert.equal(r1.data.election.status, 'voting_open');
+
+  const r2 = await request(`/api/admin/elections/${twoRound.slug}/stage`, {
+    method: 'PATCH',
+    cookie: adminCookie,
+    body: { stage: 'Second round' }
+  });
+  assert.equal(r2.status, 200, JSON.stringify(r2.data));
+  assert.equal(r2.data.election.status, 'voting_open');
+
+  const r2Candidates = await request(`/api/elections/${twoRound.slug}/candidates?round=2`);
+  const r2Vote = await request(`/api/elections/${twoRound.slug}/votes`, {
+    method: 'POST',
+    cookie: studentCookie,
+    body: { candidateId: r2Candidates.data.candidates[0].id, round: 2 }
+  });
+  assert.equal(r2Vote.status, 201, JSON.stringify(r2Vote.data));
+});
+
+test('32. flexible backward stage jumps and accurate finalist boundary tie detection', async () => {
+  const election = await createElection({
+    electionTitle: 'Backward Jump Election',
+    stage: 'Voting open'
+  });
+  const toNom = await request(`/api/admin/elections/${election.slug}/stage`, {
+    method: 'PATCH',
+    cookie: adminCookie,
+    body: { stage: 'Nominations open' }
+  });
+  assert.equal(toNom.status, 200, JSON.stringify(toNom.data));
+  const toDraft = await request(`/api/admin/elections/${election.slug}/stage`, {
+    method: 'PATCH',
+    cookie: adminCookie,
+    body: { stage: 'Draft' }
+  });
+  assert.equal(toDraft.status, 200, JSON.stringify(toDraft.data));
+
+  const tieCheck = await createElection({
+    electionTitle: 'Boundary Tie Check Election',
+    stage: 'Nominations open'
+  });
+  const cands = [];
+  for (let i = 0; i < 9; i += 1) {
+    cands.push(await addCandidate(tieCheck.slug, `Tie Finalist ${i + 1}`));
+  }
+  assert.deepEqual(cands[0].contacts, {});
+  assert.equal(cands[0].advanced, false);
+
+  await request(`/api/admin/elections/${tieCheck.slug}/stage`, {
+    method: 'PATCH',
+    cookie: adminCookie,
+    body: { stage: 'First round' }
+  });
+  const voters = [];
+  for (let i = 0; i < 5; i += 1) {
+    voters.push(await registerAndLogin(`broundvoter${i}`));
+  }
+  // Candidate 0..4 each receive 1 vote -> 5-way tie at 4th-place cutoff!
+  for (let i = 0; i < 5; i += 1) {
+    const v = await request(`/api/elections/${tieCheck.slug}/votes`, {
+      method: 'POST',
+      cookie: voters[i],
+      body: { candidateId: cands[i].id, round: 1 }
+    });
+    assert.equal(v.status, 201, JSON.stringify(v.data));
+  }
+  const toR2 = await request(`/api/admin/elections/${tieCheck.slug}/stage`, {
+    method: 'PATCH',
+    cookie: adminCookie,
+    body: { stage: 'Second round' }
+  });
+  assert.equal(toR2.status, 200, JSON.stringify(toR2.data));
+  assert.match(toR2.data.message, /tie/i);
+  const r2List = await request(`/api/elections/${tieCheck.slug}/candidates?round=2`);
+  assert.equal(r2List.data.candidates.length, 5);
+});
+
+test('33. draft elections are hidden from public and student APIs but visible to admins', async () => {
+  const draft = await createElection({
+    electionTitle: 'Hidden Draft Election',
+    stage: 'Draft'
+  });
+  const publicList = await request('/api/elections');
+  assert.equal(publicList.status, 200);
+  assert.equal(publicList.data.elections.some((e) => e.slug === draft.slug), false);
+
+  const studentDetail = await request(`/api/elections/${draft.slug}`, { cookie: studentCookie });
+  assert.equal(studentDetail.status, 404);
+
+  const adminList = await request('/api/elections', { cookie: adminCookie });
+  assert.equal(adminList.data.elections.some((e) => e.slug === draft.slug), true);
+
+  const adminDetail = await request(`/api/elections/${draft.slug}`, { cookie: adminCookie });
+  assert.equal(adminDetail.status, 200);
+});
+
+test('34. security, validation, status, candidate deletion and publish guards', async () => {
+  // Overlong username is rejected instead of truncated
+  const overlong = await request('/api/auth/register', {
+    method: 'POST',
+    body: {
+      username: 'a'.repeat(35),
+      password: 'Password123!',
+      confirm_password: 'Password123!',
+      full_name: 'Too Long User',
+      email: 'toolong@school.example'
+    }
+  });
+  assert.equal(overlong.status, 400);
+
+  // Malformed JSON returns 400 instead of 500
+  const rawBadJson = await fetch(base + '/api/auth/login', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: '{bad json'
+  });
+  assert.equal(rawBadJson.status, 400);
+
+  // Unverified user cannot log in
+  const unverifiedCookie = await registerAndLogin('unverifiedtest');
+  assert.ok(unverifiedCookie);
+  getDb().prepare("UPDATE users SET email_verified = 0 WHERE username = 'unverifiedtest'").run();
+  const blockedLogin = await request('/api/auth/login', {
+    method: 'POST',
+    body: { username: 'unverifiedtest', password: 'Password123!' }
+  });
+  assert.equal(blockedLogin.status, 403);
+  assert.equal(blockedLogin.data.code, 'EMAIL_NOT_VERIFIED');
+
+  // Status reports accurate roll reasons and admin role
+  const rollElection = await createElection({
+    electionTitle: 'Status Roll Election',
+    voterMode: 'roll'
+  });
+  const notOnRollStatus = await request(`/api/status?election=${rollElection.slug}`, {
+    cookie: studentCookie
+  });
+  assert.equal(notOnRollStatus.status, 200);
+  assert.equal(notOnRollStatus.data.reason, 'NOT_ON_VOTER_ROLL');
+  assert.equal(notOnRollStatus.data.onVoterRoll, false);
+
+  const adminStatus = await request(`/api/status?election=${rollElection.slug}`, {
+    cookie: adminCookie
+  });
+  assert.equal(adminStatus.status, 200);
+  assert.equal(adminStatus.data.reason, 'ADMIN_CANNOT_VOTE');
+
+  // Candidate deletion before and after votes
+  const delElection = await createElection({ electionTitle: 'Delete Candidate Election' });
+  const c1 = await addCandidate(delElection.slug, 'Keep Me');
+  const c2 = await addCandidate(delElection.slug, 'Delete Me');
+  const deleted = await request(`/api/admin/candidates/${c2.id}`, {
+    method: 'DELETE',
+    cookie: adminCookie
+  });
+  assert.equal(deleted.status, 200, JSON.stringify(deleted.data));
+
+  const cast = await request(`/api/elections/${delElection.slug}/votes`, {
+    method: 'POST',
+    cookie: voter1Cookie,
+    body: { candidateId: c1.id }
+  });
+  assert.equal(cast.status, 201);
+
+  const blockedDelete = await request(`/api/admin/candidates/${c1.id}`, {
+    method: 'DELETE',
+    cookie: adminCookie
+  });
+  assert.equal(blockedDelete.status, 409);
+  assert.equal(blockedDelete.data.code, 'VOTING_STARTED');
+
+  // Publish from Draft is rejected
+  const draftPub = await createElection({ electionTitle: 'Draft Publish Guard', stage: 'Draft' });
+  const badPub = await request(`/api/admin/elections/${draftPub.slug}/publish`, {
+    method: 'POST',
+    cookie: adminCookie,
+    body: {}
+  });
+  assert.equal(badPub.status, 409);
+  assert.equal(badPub.data.code, 'INVALID_STAGE_TRANSITION');
+});
+
 after(async () => {
   await new Promise((resolve) => server.close(resolve));
   closeDb();

@@ -26,11 +26,17 @@ if (
   );
 }
 
+const LOGIN_WINDOW_MS = 10 * 60 * 1000;
+const LOGIN_MAX_ATTEMPTS = 10;
+const DUMMY_PASSWORD_HASH = crypto.scryptSync('dummy-password', 'dummy-salt-0000000000000000', 64).toString('hex');
+const DUMMY_PASSWORD_SALT = 'dummy-salt-0000000000000000';
+
 const loginAttempts = new Map();
 const actionAttempts = new Map();
 
-const RATE_LIMIT_DISABLED =
-  process.env.NODE_ENV === 'test' || process.env.DISABLE_RATE_LIMIT === 'true';
+function isRateLimitDisabled() {
+  return process.env.NODE_ENV === 'test' || process.env.DISABLE_RATE_LIMIT === 'true';
+}
 
 function hashPassword(password, salt = crypto.randomBytes(16).toString('hex')) {
   const hash = crypto.scryptSync(String(password), salt, 64).toString('hex');
@@ -115,18 +121,23 @@ function createSession(userId) {
   return { id, expiresAt };
 }
 
-function setSessionCookie(res, session) {
+function setSessionCookie(res, session, secureOverride) {
   res.cookie(COOKIE_NAME, session.id, {
     httpOnly: true,
     sameSite: 'lax',
-    secure: process.env.NODE_ENV === 'production',
+    secure: secureOverride !== undefined ? Boolean(secureOverride) : process.env.NODE_ENV === 'production',
     maxAge: SESSION_MS,
     path: '/'
   });
 }
 
-function clearSessionCookie(res) {
-  res.clearCookie(COOKIE_NAME, { httpOnly: true, sameSite: 'lax', path: '/' });
+function clearSessionCookie(res, secureOverride) {
+  res.clearCookie(COOKIE_NAME, {
+    httpOnly: true,
+    sameSite: 'lax',
+    secure: secureOverride !== undefined ? Boolean(secureOverride) : process.env.NODE_ENV === 'production',
+    path: '/'
+  });
 }
 
 function attachUser(req, res, next) {
@@ -156,11 +167,13 @@ function requireAdmin(req, res, next) {
 function originCheck(req, res, next) {
   if (['GET', 'HEAD', 'OPTIONS'].includes(req.method)) return next();
   const origin = req.get('origin');
-  if (!origin) return next();
+  const referer = req.get('referer');
+  const source = origin || referer;
+  if (!source) return next();
   try {
-    const originHost = new URL(origin).host.toLowerCase();
+    const sourceHost = new URL(source).host.toLowerCase();
     const requestHost = String(req.get('host') || '').toLowerCase();
-    if (!requestHost || originHost !== requestHost) {
+    if (!requestHost || sourceHost !== requestHost) {
       return res.status(403).json({ error: 'Request origin was rejected.', code: 'BAD_ORIGIN' });
     }
   } catch (_) {
@@ -182,7 +195,33 @@ function pruneAttempts(attempts, limit = 5000) {
   }
 }
 
+function isLoginThrottled(key) {
+  if (isRateLimitDisabled()) return false;
+  const entry = loginAttempts.get(key);
+  if (!entry) return false;
+  if (entry.resetAt <= Date.now()) {
+    loginAttempts.delete(key);
+    return false;
+  }
+  return entry.count >= LOGIN_MAX_ATTEMPTS;
+}
+
+function recordFailedLogin(key) {
+  if (isRateLimitDisabled()) return;
+  const nowMs = Date.now();
+  pruneAttempts(loginAttempts);
+  const entry = loginAttempts.get(key);
+  if (!entry || entry.resetAt <= nowMs) {
+    loginAttempts.set(key, { count: 1, resetAt: nowMs + LOGIN_WINDOW_MS });
+  } else {
+    entry.count += 1;
+  }
+}
+
 function throttleLogin(key) {
+  if (isRateLimitDisabled()) return true;
+  if (isLoginThrottled(key)) return false;
+  recordFailedLogin(key);
   return true;
 }
 
@@ -191,7 +230,7 @@ function resetLoginThrottle(key) {
 }
 
 function throttleAction(action, key, max, windowMs) {
-  if (RATE_LIMIT_DISABLED) return true;
+  if (isRateLimitDisabled()) return true;
   const composite = `${action}:${key}`;
   const nowMs = Date.now();
   pruneAttempts(actionAttempts);
@@ -207,6 +246,7 @@ function throttleAction(action, key, max, windowMs) {
 function validatePassword(password) {
   const value = String(password || '');
   if (value.length < 8) return 'Password must be at least 8 characters.';
+  if (!value.trim()) return 'Password cannot consist only of spaces.';
   if (value.length > 128) return 'Password is too long.';
   return null;
 }
@@ -223,7 +263,7 @@ function validateEmail(email) {
   const value = String(email || '').trim();
   if (!value) return 'Please enter your email address.';
   if (value.length > 120) return 'Email address is too long.';
-  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(value)) {
+  if (/\p{C}/u.test(value) || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(value)) {
     return 'Please enter a valid email address.';
   }
   return null;
@@ -232,9 +272,13 @@ function validateEmail(email) {
 module.exports = {
   COOKIE_NAME,
   DEMO_MODE,
+  EMAIL_CODE_SECRET,
   EMAIL_CODE_TTL_MS,
   EMAIL_CODE_MAX_ATTEMPTS,
   EMAIL_CODE_COOLDOWN_MS,
+  LOGIN_MAX_ATTEMPTS,
+  DUMMY_PASSWORD_HASH,
+  DUMMY_PASSWORD_SALT,
   hashPassword,
   verifyPassword,
   hashEmailCode,
@@ -248,6 +292,8 @@ module.exports = {
   requireAuth,
   requireAdmin,
   originCheck,
+  isLoginThrottled,
+  recordFailedLogin,
   throttleLogin,
   resetLoginThrottle,
   throttleAction,

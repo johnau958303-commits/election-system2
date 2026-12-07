@@ -212,7 +212,7 @@ npm test
 npm run test:coverage
 ```
 
-The suite covers two-step signup with valid, invalid, missing and reused codes, duplicate email/username handling, session guards, election setup, role enforcement, nomination review, open voting, voter-roll email matching and revocation, voting restrictions, duplicate prevention, ties, two-round advancement, multi-seat publishing, invalid stage transitions, SQLite persistence, security headers, picture URL hardening, audit-log access, the production demo guard, and the health endpoint. It currently runs 44 automated tests (30 API integration plus 14 unit tests).
+The suite covers two-step signup with valid, invalid, missing and reused codes, duplicate email/username handling, login throttling, session guards, election setup, role enforcement, nomination review, open voting, voter-roll email matching and revocation, voting restrictions, duplicate prevention, ties, two-round advancement, multi-seat publishing, stage transitions and date-independent stage jumps, candidate deletion, draft visibility, SQLite persistence, security headers, picture URL hardening, audit-log access, the production demo guard, and the health endpoint. It currently runs 49 automated tests (34 API integration plus 15 unit tests).
 
 ## Security notes
 

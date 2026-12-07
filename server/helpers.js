@@ -35,10 +35,10 @@ function parseManifesto(value) {
 
 function parseContacts(value) {
   if (!value) return {};
-  if (typeof value === 'object') return value;
+  if (typeof value === 'object') return Array.isArray(value) ? {} : value;
   try {
     const parsed = JSON.parse(value);
-    return parsed && typeof parsed === 'object' ? parsed : {};
+    return parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? parsed : {};
   } catch (_) {
     return {};
   }
@@ -57,20 +57,20 @@ function validatePicture(picture) {
   if (/[<>"'\u0000-\u001f\u007f]/.test(value)) {
     return { error: 'The picture URL contains unsupported characters.' };
   }
-  if (!/^https?:\/\//i.test(value) || value.length > 500) {
-    return { error: 'Enter an http(s) image URL or choose a PNG, JPEG or WebP image.' };
+  if (!/^https:\/\//i.test(value) || value.length > 500) {
+    return { error: 'Enter an https:// image URL or choose a PNG, JPEG or WebP image.' };
   }
   try {
     const url = new URL(value);
-    if (!['http:', 'https:'].includes(url.protocol) || url.username || url.password) {
-      return { error: 'Enter an http(s) image URL or choose a PNG, JPEG or WebP image.' };
+    if (url.protocol !== 'https:' || url.username || url.password) {
+      return { error: 'Enter an https:// image URL or choose a PNG, JPEG or WebP image.' };
     }
     if (url.href.length > 500) {
-      return { error: 'Enter an http(s) image URL or choose a PNG, JPEG or WebP image.' };
+      return { error: 'Enter an https:// image URL or choose a PNG, JPEG or WebP image.' };
     }
     return { value: url.href };
   } catch (_) {
-    return { error: 'Enter an http(s) image URL or choose a PNG, JPEG or WebP image.' };
+    return { error: 'Enter an https:// image URL or choose a PNG, JPEG or WebP image.' };
   }
 }
 
@@ -268,8 +268,13 @@ function resultSummary(electionId) {
     .map((row) => Number(row.round));
   const lastRound = rounds.length ? rounds[rounds.length - 1] : 1;
   const entries = resultEntries(electionId, lastRound);
-  if (!entries.length) return { rounds, round: lastRound, entries: [], winner: null, tie: false };
-  const winners = entries.filter((entry) => entry.outcome === 'elected' || entry.outcome === 'tied');
+  if (!entries.length) {
+    return { rounds, round: lastRound, entries: [], elected: [], tied: [], winner: null, tie: false };
+  }
+  const totalVotes = entries.reduce((sum, row) => sum + Number(row.votes), 0);
+  const electedEntries = entries.filter((entry) => entry.outcome === 'elected');
+  const tiedEntries = entries.filter((entry) => entry.outcome === 'tied');
+  const winnerList = electedEntries.length ? electedEntries : tiedEntries;
   return {
     rounds,
     round: lastRound,
@@ -281,25 +286,32 @@ function resultSummary(electionId) {
       outcome: entry.outcome,
       eligibleVoters: Number(entry.eligible_voters),
       publishedAt: entry.published_at,
-      share: entries.reduce((sum, row) => sum + Number(row.votes), 0)
-        ? (Number(entry.votes) / entries.reduce((sum, row) => sum + Number(row.votes), 0)) * 100
-        : 0
+      share: totalVotes ? (Number(entry.votes) / totalVotes) * 100 : 0
     })),
-    winner: winners.length ? winners.map((entry) => entry.name).join(' & ') : null,
-    tie: entries.some((entry) => entry.outcome === 'tied')
+    elected: electedEntries.map((entry) => entry.name),
+    tied: tiedEntries.map((entry) => entry.name),
+    winner: winnerList.length ? winnerList.map((entry) => entry.name).join(' & ') : null,
+    tie: tiedEntries.length > 0
   };
 }
 
 function electionStatus(election) {
   if (election.published) return 'published';
+  if (election.stage === 'Draft') return 'draft';
+  if (election.stage === 'Nominations open') return 'nominations_open';
+  if (election.stage === 'Candidate review') return 'candidate_review';
+  if (election.stage === 'Voting closed') return 'closed';
+  if (election.stage === 'Results published') return 'published';
+  if (election.stage_override) {
+    if (['First round', 'Second round', 'Voting open'].includes(election.stage)) {
+      return 'voting_open';
+    }
+  }
   const date = now();
   const open = election.voting_open ? new Date(election.voting_open) : null;
   const close = election.voting_close ? new Date(election.voting_close) : null;
   const round2Open = election.round2_open ? new Date(election.round2_open) : null;
   const round2Close = election.round2_close ? new Date(election.round2_close) : null;
-  if (election.stage === 'Draft') return 'draft';
-  if (election.stage === 'Nominations open') return 'nominations_open';
-  if (election.stage === 'Candidate review') return 'candidate_review';
   if (election.stage === 'First round') {
     return roundWindowStatus(date, open, close);
   }
@@ -311,17 +323,14 @@ function electionStatus(election) {
     if (close && date > close) return 'closed';
     return 'voting_open';
   }
-  if (election.stage === 'Voting closed') return 'closed';
-  if (election.stage === 'Results published') return 'published';
   if (close && date > close) return 'closed';
   if (open && date < open) return 'upcoming';
   return 'upcoming';
 }
 
 function roundWindowStatus(date, open, close) {
-  if (!open || !close) return 'closed';
-  if (date < open) return 'upcoming';
-  if (date > close) return 'closed';
+  if (open && date < open) return 'upcoming';
+  if (close && date > close) return 'closed';
   return 'voting_open';
 }
 
@@ -352,6 +361,7 @@ function serializeElection(row) {
       `SELECT
          COUNT(*) AS total,
          SUM(CASE WHEN status = 'approved' THEN 1 ELSE 0 END) AS approved,
+         SUM(CASE WHEN status = 'approved' AND advanced = 1 THEN 1 ELSE 0 END) AS advanced,
          SUM(CASE WHEN status = 'pending' THEN 1 ELSE 0 END) AS pending
        FROM candidates WHERE election_id = ?`
     )
@@ -388,9 +398,11 @@ function serializeElection(row) {
       .split(/\r?\n/)
       .filter(Boolean),
     published: Boolean(row.published),
+    stageOverride: Boolean(row.stage_override),
     createdAt: row.created_at,
     status: electionStatus(row),
     approvedCandidates: Number(counts.approved || 0),
+    advancedCandidates: Number(counts.advanced || 0),
     pendingCandidates: Number(counts.pending || 0),
     totalCandidates: Number(counts.total || 0),
     voterRollCount: Number(roll.active || 0)
@@ -424,13 +436,11 @@ function voterCountForElection(electionId) {
   const db = getDb();
   const election = getElectionById(electionId);
   if (!election) return 0;
-  if (election.round_mode === 'two' && election.stage === 'Second round') {
-    return Number(
-      db.prepare('SELECT COUNT(*) AS c FROM votes WHERE election_id = ? AND round = 2').get(electionId).c
-    );
-  }
+  const round = currentRoundForElection(election);
   return Number(
-    db.prepare('SELECT COUNT(*) AS c FROM votes WHERE election_id = ? AND round = 1').get(electionId).c
+    db
+      .prepare('SELECT COUNT(*) AS c FROM votes WHERE election_id = ? AND round = ?')
+      .get(electionId, round).c
   );
 }
 

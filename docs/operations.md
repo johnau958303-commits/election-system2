@@ -21,7 +21,7 @@ $env:PUBLIC_BASE_URL = 'https://elections.example.org'
 $env:TRUST_PROXY = '1'
 ```
 
-No email provider is required: registration activates accounts immediately and voter-roll elections use an email allowlist. Add the Google variables for Google Sign-In. Never enable `DEMO_MODE` in production; the server refuses to start if both are set.
+Configure email delivery (`EMAIL_MODE=smtp` or `resend`) so registration verification codes reach users by email; without credentials, the server falls back to `console` mode and prints codes to stdout. Add the Google variables for Google Sign-In. Never enable `DEMO_MODE` in production; the server refuses to start if both are set.
 
 ## Start and stop
 
@@ -73,9 +73,9 @@ Store snapshots off-host and encrypted. Retain at least one snapshot from before
 
 | Action | Default limit |
 |---|---|
-| Login | 10 attempts per 10 minutes per IP and username |
-| Registration | 30 per hour per IP |
-| Email verification | 30 per 15 minutes per IP |
+| Login | 10 failed attempts per 10 minutes per IP and username |
+| Registration | 30 per hour per IP (plus 1 per minute and 5 per hour per email) |
+| Email verification | 60 per hour per IP (5 attempts per issued code) |
 | Nomination submit/edit | 30 per 10 minutes per IP and user |
 
 Set `DISABLE_RATE_LIMIT=true` only for load tests. Limits are not shared between processes; run a single instance or put a shared limiter in front of multiple instances.
@@ -89,5 +89,5 @@ Changing `EMAIL_CODE_SECRET`, `VOTER_CODE_SECRET` or `SESSION_SECRET` signs out 
 | Server exits at startup | `NODE_ENV=production` without `VOTER_CODE_SECRET`/`SESSION_SECRET`, or `DEMO_MODE=true` in production |
 | Health returns 503 | Database path permissions, disk space, or a locked database file |
 | Login cookie is not stored | HTTPS termination and `TRUST_PROXY`; the session cookie is `Secure` in production |
-| Emails are not delivered | Not applicable: the current flows send no email |
+| Emails are not delivered | Check `EMAIL_MODE`, `SMTP_*` or `RESEND_API_KEY` + `MAIL_FROM`, and server logs |
 | Audit page is empty | No administrator actions have been recorded for that election yet |

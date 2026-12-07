@@ -19,6 +19,7 @@ const {
   getElectionById,
   eligibleVoterCount,
   approvedCandidateCount,
+  roundModeLocked,
   syncRoundMode,
   recordAudit,
   parseManifesto,
@@ -33,14 +34,14 @@ const router = express.Router();
 router.use(requireAdmin);
 
 const STAGE_TRANSITIONS = {
-  Draft: ['Nominations open', 'Candidate review', 'First round', 'Voting open'],
-  'Nominations open': ['Draft', 'Candidate review', 'First round', 'Voting open'],
-  'Candidate review': ['Nominations open', 'First round', 'Voting open'],
-  'First round': ['Second round', 'Voting open', 'Voting closed', 'Results published'],
-  'Second round': ['First round', 'Voting closed', 'Results published'],
-  'Voting open': ['First round', 'Second round', 'Voting closed', 'Results published'],
-  'Voting closed': ['First round', 'Second round', 'Voting open', 'Results published'],
-  'Results published': ['First round', 'Second round', 'Voting open', 'Voting closed']
+  Draft: ['Nominations open', 'Candidate review', 'First round', 'Second round', 'Voting open', 'Voting closed'],
+  'Nominations open': ['Draft', 'Candidate review', 'First round', 'Second round', 'Voting open', 'Voting closed'],
+  'Candidate review': ['Draft', 'Nominations open', 'First round', 'Second round', 'Voting open', 'Voting closed'],
+  'First round': ['Draft', 'Nominations open', 'Candidate review', 'Second round', 'Voting open', 'Voting closed', 'Results published'],
+  'Second round': ['Draft', 'Nominations open', 'Candidate review', 'First round', 'Voting open', 'Voting closed', 'Results published'],
+  'Voting open': ['Draft', 'Nominations open', 'Candidate review', 'First round', 'Second round', 'Voting closed', 'Results published'],
+  'Voting closed': ['Draft', 'Nominations open', 'Candidate review', 'First round', 'Second round', 'Voting open', 'Results published'],
+  'Results published': ['Draft', 'Nominations open', 'Candidate review', 'First round', 'Second round', 'Voting open', 'Voting closed']
 };
 
 function canTransition(from, to) {
@@ -124,36 +125,112 @@ function plusDays(iso, days) {
   return date.toISOString();
 }
 
-function dateField(body, keys, existingValue, options) {
+function parsePositiveId(value) {
+  const num = Number(value);
+  return Number.isInteger(num) && num > 0 ? num : null;
+}
+
+function roundVoteCount(electionId, round) {
+  return Number(
+    getDb()
+      .prepare('SELECT COUNT(*) AS c FROM votes WHERE election_id = ? AND round = ?')
+      .get(electionId, round).c
+  );
+}
+
+function dateField(body, keys, existingValue, options, label) {
   const key = keys.find((name) => body[name] !== undefined);
-  if (key !== undefined) return toIso(body[key], options);
-  return existingValue || null;
+  if (key !== undefined) {
+    const raw = body[key];
+    if (raw === null || String(raw).trim() === '') return { value: null };
+    const converted = toIso(raw, options);
+    if (!converted) return { error: `Enter a valid ${label}.` };
+    return { value: converted };
+  }
+  return { value: existingValue || null };
+}
+
+function parseIntegerField(raw, fallback, min, max, label) {
+  if (raw === undefined || raw === null || String(raw).trim() === '') {
+    return { value: fallback };
+  }
+  const num = Number(raw);
+  if (!Number.isInteger(num) || num < min || num > max) {
+    return { error: `${label} must be a whole number between ${min} and ${max}.` };
+  }
+  return { value: num };
 }
 
 function electionInput(body, existing) {
   const title = clean(body.electionTitle ?? body.title, 120);
   if (title.length < 3) return { error: 'Enter an election title.' };
-  const description = clean(body.description, 1000);
-  const seats = Math.max(1, Math.min(50, Number(body.seats) || existing?.seats || 1));
-  const method = clean(body.method, 80) || 'Single candidate selection';
-  const nominationOpen = dateField(
+  const description =
+    body.description !== undefined ? clean(body.description, 1000) : existing?.description || '';
+  const seatsParsed = parseIntegerField(body.seats, existing?.seats || 1, 1, 50, 'Number of seats');
+  if (seatsParsed.error) return { error: seatsParsed.error };
+  const seats = seatsParsed.value;
+  const method =
+    body.method !== undefined
+      ? clean(body.method, 80) || 'Single candidate selection'
+      : existing?.method || 'Single candidate selection';
+
+  const nomOpenParsed = dateField(
     body,
     ['nomOpen', 'nominationOpen'],
-    existing?.nomination_open
+    existing?.nomination_open,
+    undefined,
+    'nomination opening date'
   );
-  const nominationClose = dateField(
+  if (nomOpenParsed.error) return { error: nomOpenParsed.error };
+  const nomCloseParsed = dateField(
     body,
     ['nomClose', 'nominationClose'],
     existing?.nomination_close,
-    { endOfDay: true }
+    { endOfDay: true },
+    'nomination deadline'
   );
-  const votingOpen = dateField(body, ['voteOpen', 'votingOpen'], existing?.voting_open);
-  const votingClose = dateField(body, ['voteClose', 'votingClose'], existing?.voting_close);
-  const resultsAt = dateField(body, ['publishAt', 'resultsAt'], existing?.results_at);
-  const candidateCount = Math.max(
+  if (nomCloseParsed.error) return { error: nomCloseParsed.error };
+  const voteOpenParsed = dateField(
+    body,
+    ['voteOpen', 'votingOpen'],
+    existing?.voting_open,
+    undefined,
+    'voting opening date'
+  );
+  if (voteOpenParsed.error) return { error: voteOpenParsed.error };
+  const voteCloseParsed = dateField(
+    body,
+    ['voteClose', 'votingClose'],
+    existing?.voting_close,
+    undefined,
+    'voting closing date'
+  );
+  if (voteCloseParsed.error) return { error: voteCloseParsed.error };
+  const resultsAtParsed = dateField(
+    body,
+    ['publishAt', 'resultsAt'],
+    existing?.results_at,
+    undefined,
+    'results announcement date'
+  );
+  if (resultsAtParsed.error) return { error: resultsAtParsed.error };
+
+  const nominationOpen = nomOpenParsed.value;
+  const nominationClose = nomCloseParsed.value;
+  const votingOpen = voteOpenParsed.value;
+  const votingClose = voteCloseParsed.value;
+  const resultsAt = resultsAtParsed.value;
+
+  const countParsed = parseIntegerField(
+    body.candidateCount ?? body.candidate_count,
+    existing?.candidate_count || 4,
     1,
-    Math.min(50, Number(body.candidateCount ?? body.candidate_count) || existing?.candidate_count || 4)
+    50,
+    'Candidate count'
   );
+  if (countParsed.error) return { error: countParsed.error };
+  const candidateCount = countParsed.value;
+
   const roundMode = ['single', 'two'].includes(String(body.roundMode || ''))
     ? String(body.roundMode)
     : existing?.round_mode || 'single';
@@ -168,8 +245,24 @@ function electionInput(body, existing) {
     return { error: 'Voting must close after it opens.' };
   }
 
-  let round2Open = dateField(body, ['round2Open'], existing?.round2_open);
-  let round2Close = dateField(body, ['round2Close'], existing?.round2_close);
+  const r2OpenParsed = dateField(
+    body,
+    ['round2Open'],
+    existing?.round2_open,
+    undefined,
+    'second-round opening date'
+  );
+  if (r2OpenParsed.error) return { error: r2OpenParsed.error };
+  const r2CloseParsed = dateField(
+    body,
+    ['round2Close'],
+    existing?.round2_close,
+    undefined,
+    'second-round closing date'
+  );
+  if (r2CloseParsed.error) return { error: r2CloseParsed.error };
+  let round2Open = r2OpenParsed.value;
+  let round2Close = r2CloseParsed.value;
   if (round2Open && round2Close && new Date(round2Open) > new Date(round2Close)) {
     return { error: 'The second round must close after it opens.' };
   }
@@ -338,6 +431,18 @@ router.put('/elections/:slug', (req, res) => {
   const parsed = electionInput(req.body || {}, existing);
   if (parsed.error) return res.status(400).json({ error: parsed.error });
   const data = parsed.data;
+  if (candidateBallotLocked(existing)) {
+    if (
+      data.seats !== existing.seats ||
+      data.voter_mode !== existing.voter_mode ||
+      data.round_mode !== existing.round_mode
+    ) {
+      return res.status(409).json({
+        error: 'Seats, voter mode and round mode cannot be changed once votes have been cast or results published.',
+        code: 'VOTING_STARTED'
+      });
+    }
+  }
   const stage = existing.stage;
   getDb()
     .prepare(
@@ -382,6 +487,7 @@ function advanceFinalists(election) {
   if (!candidates.length) return { advanced: 0, tie: false };
   const totalVotes = candidates.reduce((sum, candidate) => sum + candidate.votes, 0);
   let selected = [];
+  let boundaryTie = false;
   if (totalVotes === 0) {
     selected = candidates.slice(0, FINALIST_LIMIT);
   } else {
@@ -391,12 +497,9 @@ function advanceFinalists(election) {
       const extra = candidates
         .slice(FINALIST_LIMIT)
         .filter((candidate) => candidate.votes === cutoff);
-      selected = [...selected, ...extra];
-    }
-    if (selected.length < FINALIST_LIMIT) {
-      for (const candidate of candidates) {
-        if (selected.length >= FINALIST_LIMIT) break;
-        if (!selected.some((item) => item.id === candidate.id)) selected.push(candidate);
+      if (extra.length > 0) {
+        boundaryTie = true;
+        selected = [...selected, ...extra];
       }
     }
   }
@@ -407,13 +510,15 @@ function advanceFinalists(election) {
       update.run(ids.has(candidate.id) ? 1 : 0, candidate.id);
     }
   });
-  const tie =
-    totalVotes > 0 &&
-    candidates.filter((candidate) => candidate.votes === selected[0].votes).length > 1;
-  return { advanced: selected.length, tie, finalists: selected.map((candidate) => candidate.name) };
+  return {
+    advanced: selected.length,
+    tie: boundaryTie,
+    finalists: selected.map((candidate) => candidate.name)
+  };
 }
 
 function electOutcomes(candidates, seats) {
+  if (!candidates.length) return { outcomes: new Map(), elected: [], tie: false };
   const seatCount = Math.max(1, Number(seats) || 1);
   const ranked = [...candidates].sort(
     (a, b) => Number(b.votes) - Number(a.votes) || a.id - b.id
@@ -509,6 +614,22 @@ router.patch('/elections/:slug/stage', (req, res) => {
     }
   }
   if (stage === 'Results published') {
+    if (election.published) {
+      return res.status(409).json({
+        error: 'Results for this election have already been published.',
+        code: 'ALREADY_PUBLISHED'
+      });
+    }
+    if (
+      election.round_mode === 'two' &&
+      (election.stage === 'First round' ||
+        (election.stage === 'Voting closed' && roundVoteCount(election.id, 2) === 0))
+    ) {
+      return res.status(409).json({
+        error: 'Run the second round before publishing the final results.',
+        code: 'SECOND_ROUND_REQUIRED'
+      });
+    }
     const status = electionStatus(election);
     if (status === 'voting_open') {
       return res.status(409).json({
@@ -522,20 +643,18 @@ router.patch('/elections/:slug/stage', (req, res) => {
         code: 'VOTING_NOT_CLOSED'
       });
     }
-    if (election.round_mode === 'two' && election.stage === 'First round') {
-      return res.status(409).json({
-        error: 'Run the second round before publishing the final results.',
-        code: 'SECOND_ROUND_REQUIRED'
-      });
-    }
   }
 
   const messages = [];
-  if (stage === 'Second round' && approvedCandidateCount(election.id) > ROUND_THRESHOLD) {
+  if (
+    stage === 'Second round' &&
+    approvedCandidateCount(election.id) > ROUND_THRESHOLD &&
+    roundVoteCount(election.id, 2) === 0
+  ) {
     const advanced = advanceFinalists(election);
     messages.push(
       advanced.tie
-        ? 'A tie was detected when selecting finalists; all tied candidates advanced.'
+        ? `A tie was detected at the finalist cutoff; ${advanced.advanced} candidates advanced.`
         : `Second-round finalists confirmed (${advanced.advanced}).`
     );
   }
@@ -556,15 +675,20 @@ router.patch('/elections/:slug/stage', (req, res) => {
     });
   }
 
-  if (election.published) {
-    db.prepare('DELETE FROM result_entries WHERE election_id = ?').run(election.id);
-    db.prepare('UPDATE elections SET published = 0 WHERE id = ?').run(election.id);
-  }
-  db.prepare('UPDATE elections SET stage = ? WHERE id = ?').run(stage, election.id);
-  applyStageRoundMode(election, stage);
-  if (!['First round', 'Second round', 'Voting open', 'Voting closed', 'Results published'].includes(stage)) {
-    syncRoundMode(election.id);
-  }
+  transaction(() => {
+    if (election.published) {
+      db.prepare('DELETE FROM result_entries WHERE election_id = ?').run(election.id);
+      db.prepare('UPDATE elections SET published = 0 WHERE id = ?').run(election.id);
+    }
+    db.prepare('UPDATE elections SET stage = ?, stage_override = 1 WHERE id = ?').run(
+      stage,
+      election.id
+    );
+    applyStageRoundMode(election, stage);
+    if (!['First round', 'Second round', 'Voting open', 'Voting closed', 'Results published'].includes(stage)) {
+      syncRoundMode(election.id);
+    }
+  });
   recordAudit(req.user.id, 'election.stage', {
     electionId: election.id,
     detail: `${election.stage} -> ${stage}`
@@ -630,6 +754,28 @@ router.get('/elections/:slug/count', (req, res) => {
 router.post('/elections/:slug/publish', (req, res) => {
   const election = getElectionBySlug(req.params.slug);
   if (!election) return res.status(404).json({ error: 'Election not found.' });
+  if (election.published) {
+    return res.status(409).json({
+      error: 'Results for this election have already been published.',
+      code: 'ALREADY_PUBLISHED'
+    });
+  }
+  if (!canTransition(election.stage, 'Results published')) {
+    return res.status(409).json({
+      error: `The election cannot publish results from ${election.stage}.`,
+      code: 'INVALID_STAGE_TRANSITION'
+    });
+  }
+  if (
+    election.round_mode === 'two' &&
+    (election.stage === 'First round' ||
+      (election.stage === 'Voting closed' && roundVoteCount(election.id, 2) === 0))
+  ) {
+    return res.status(409).json({
+      error: 'Run the second round before publishing the final results.',
+      code: 'SECOND_ROUND_REQUIRED'
+    });
+  }
   const status = electionStatus(election);
   if (status === 'voting_open') {
     return res.status(409).json({
@@ -641,12 +787,6 @@ router.post('/elections/:slug/publish', (req, res) => {
     return res.status(409).json({
       error: 'Voting has not opened yet. Results cannot be published.',
       code: 'VOTING_NOT_CLOSED'
-    });
-  }
-  if (election.round_mode === 'two' && election.stage === 'First round') {
-    return res.status(409).json({
-      error: 'Run the second round before publishing the final results.',
-      code: 'SECOND_ROUND_REQUIRED'
     });
   }
   const round = election.round_mode === 'two' ? 2 : 1;
@@ -679,9 +819,11 @@ router.get('/elections/:slug/nominations', (req, res) => {
 });
 
 router.get('/candidates/:id', (req, res) => {
+  const candidateId = parsePositiveId(req.params.id);
+  if (!candidateId) return res.status(404).json({ error: 'Candidate not found.' });
   const candidate = getDb()
     .prepare('SELECT * FROM candidates WHERE id = ?')
-    .get(Number(req.params.id));
+    .get(candidateId);
   if (!candidate) return res.status(404).json({ error: 'Candidate not found.' });
   const election = getElectionById(candidate.election_id);
   const applicant = candidate.user_id
@@ -705,7 +847,9 @@ router.get('/candidates/:id', (req, res) => {
 
 router.patch('/candidates/:id/status', (req, res) => {
   const db = getDb();
-  const candidate = db.prepare('SELECT * FROM candidates WHERE id = ?').get(Number(req.params.id));
+  const candidateId = parsePositiveId(req.params.id);
+  if (!candidateId) return res.status(404).json({ error: 'Nomination not found.' });
+  const candidate = db.prepare('SELECT * FROM candidates WHERE id = ?').get(candidateId);
   if (!candidate) return res.status(404).json({ error: 'Nomination not found.' });
   const election = getElectionById(candidate.election_id);
   if (candidateChangesLocked(election)) {
@@ -773,6 +917,22 @@ router.post('/elections/:slug/candidates', (req, res) => {
       code: 'VOTING_STARTED'
     });
   }
+  if (election.stage === 'Second round') {
+    return res.status(409).json({
+      error: 'Candidates cannot be added during the second round.',
+      code: 'REVIEW_CLOSED'
+    });
+  }
+  if (
+    election.round_mode === 'single' &&
+    roundModeLocked(election) &&
+    approvedCandidateCount(election.id) >= ROUND_THRESHOLD
+  ) {
+    return res.status(409).json({
+      error: 'Cannot exceed eight approved candidates while single-round voting is open.',
+      code: 'ROUND_RULE'
+    });
+  }
   const body = req.body || {};
   const name = clean(body.name ?? body.adminCandidateName, 80);
   if (name.length < 2) return res.status(400).json({ error: 'Enter the candidate name.' });
@@ -785,7 +945,7 @@ router.post('/elections/:slug/candidates', (req, res) => {
   if (picture.error) return res.status(400).json({ error: picture.error });
   if (memberId) {
     const taken = db
-      .prepare('SELECT id FROM candidates WHERE election_id = ? AND member_id = ?')
+      .prepare('SELECT id FROM candidates WHERE election_id = ? AND lower(member_id) = lower(?)')
       .get(election.id, memberId);
     if (taken) {
       return res.status(409).json({
@@ -794,26 +954,37 @@ router.post('/elections/:slug/candidates', (req, res) => {
       });
     }
   }
-  const info = db
-    .prepare(
-      `INSERT INTO candidates
-        (election_id, user_id, name, initials, tag, bio, manifesto, portfolio, picture, contacts,
-         member_id, status, advanced, submitted_at, updated_at)
-       VALUES (?, NULL, ?, ?, ?, ?, ?, ?, ?, '[]', ?, 'approved', 1, ?, ?)`
-    )
-    .run(
-      election.id,
-      name,
-      initialsFor(name),
-      tag,
-      bio,
-      JSON.stringify(manifesto),
-      portfolio,
-      picture.value,
-      memberId,
-      nowIso(),
-      nowIso()
-    );
+  let info;
+  try {
+    info = db
+      .prepare(
+        `INSERT INTO candidates
+          (election_id, user_id, name, initials, tag, bio, manifesto, portfolio, picture, contacts,
+           member_id, status, advanced, submitted_at, updated_at)
+         VALUES (?, NULL, ?, ?, ?, ?, ?, ?, ?, '{}', ?, 'approved', 0, ?, ?)`
+      )
+      .run(
+        election.id,
+        name,
+        initialsFor(name),
+        tag,
+        bio,
+        JSON.stringify(manifesto),
+        portfolio,
+        picture.value,
+        memberId,
+        nowIso(),
+        nowIso()
+      );
+  } catch (error) {
+    if (String(error.message).includes('UNIQUE')) {
+      return res.status(409).json({
+        error: 'That membership or student ID is already used in this election.',
+        code: 'MEMBER_ID_TAKEN'
+      });
+    }
+    throw error;
+  }
   const row = db.prepare('SELECT * FROM candidates WHERE id = ?').get(Number(info.lastInsertRowid));
   syncRoundMode(election.id);
   recordAudit(req.user.id, 'candidate.added', {
@@ -828,7 +999,9 @@ router.post('/elections/:slug/candidates', (req, res) => {
 
 router.put('/candidates/:id', (req, res) => {
   const db = getDb();
-  const candidate = db.prepare('SELECT * FROM candidates WHERE id = ?').get(Number(req.params.id));
+  const candidateId = parsePositiveId(req.params.id);
+  if (!candidateId) return res.status(404).json({ error: 'Candidate not found.' });
+  const candidate = db.prepare('SELECT * FROM candidates WHERE id = ?').get(candidateId);
   if (!candidate) return res.status(404).json({ error: 'Candidate not found.' });
   const election = getElectionById(candidate.election_id);
   if (candidateBallotLocked(election)) {
@@ -867,9 +1040,15 @@ router.put('/candidates/:id', (req, res) => {
   const status = body.status && ['pending', 'approved', 'rejected'].includes(body.status)
     ? body.status
     : candidate.status;
+  if (status !== candidate.status && candidateChangesLocked(election)) {
+    return res.status(409).json({
+      error: 'Candidate approvals are locked once voting has started.',
+      code: 'REVIEW_CLOSED'
+    });
+  }
   if (memberId) {
     const taken = db
-      .prepare('SELECT id FROM candidates WHERE election_id = ? AND member_id = ? AND id != ?')
+      .prepare('SELECT id FROM candidates WHERE election_id = ? AND lower(member_id) = lower(?) AND id != ?')
       .get(candidate.election_id, memberId, candidate.id);
     if (taken) {
       return res.status(409).json({
@@ -879,24 +1058,34 @@ router.put('/candidates/:id', (req, res) => {
     }
   }
 
-  db.prepare(
-    `UPDATE candidates
-        SET name = ?, initials = ?, tag = ?, bio = ?, manifesto = ?, portfolio = ?,
-            member_id = ?, picture = ?, status = ?, updated_at = ?
-      WHERE id = ?`
-  ).run(
-    name,
-    initialsFor(name),
-    tag,
-    bio,
-    JSON.stringify(manifesto),
-    portfolio,
-    memberId,
-    picture,
-    status,
-    nowIso(),
-    candidate.id
-  );
+  try {
+    db.prepare(
+      `UPDATE candidates
+          SET name = ?, initials = ?, tag = ?, bio = ?, manifesto = ?, portfolio = ?,
+              member_id = ?, picture = ?, status = ?, updated_at = ?
+        WHERE id = ?`
+    ).run(
+      name,
+      initialsFor(name),
+      tag,
+      bio,
+      JSON.stringify(manifesto),
+      portfolio,
+      memberId,
+      picture,
+      status,
+      nowIso(),
+      candidate.id
+    );
+  } catch (error) {
+    if (String(error.message).includes('UNIQUE')) {
+      return res.status(409).json({
+        error: 'That membership or student ID is already used in this election.',
+        code: 'MEMBER_ID_TAKEN'
+      });
+    }
+    throw error;
+  }
   const row = db.prepare('SELECT * FROM candidates WHERE id = ?').get(candidate.id);
   syncRoundMode(candidate.election_id);
   recordAudit(req.user.id, 'candidate.updated', {
@@ -904,6 +1093,29 @@ router.put('/candidates/:id', (req, res) => {
     candidateId: candidate.id
   });
   res.json({ candidate: serializeCandidate(row, { includeReview: true }), message: 'Candidate description saved.' });
+});
+
+router.delete('/candidates/:id', (req, res) => {
+  const db = getDb();
+  const candidateId = parsePositiveId(req.params.id);
+  if (!candidateId) return res.status(404).json({ error: 'Candidate not found.' });
+  const candidate = db.prepare('SELECT * FROM candidates WHERE id = ?').get(candidateId);
+  if (!candidate) return res.status(404).json({ error: 'Candidate not found.' });
+  const election = getElectionById(candidate.election_id);
+  if (candidateBallotLocked(election)) {
+    return res.status(409).json({
+      error: 'Candidates cannot be removed once votes have been cast or results published.',
+      code: 'VOTING_STARTED'
+    });
+  }
+  db.prepare('DELETE FROM candidates WHERE id = ?').run(candidate.id);
+  syncRoundMode(candidate.election_id);
+  recordAudit(req.user.id, 'candidate.deleted', {
+    electionId: candidate.election_id,
+    candidateId: candidate.id,
+    detail: candidate.name
+  });
+  res.json({ ok: true, message: 'Candidate removed.' });
 });
 
 function serializeVoterRollRow(row) {
@@ -998,63 +1210,66 @@ router.post('/elections/:slug/voter-roll/import', (req, res) => {
     parsed.push({ externalId, fullName, email });
   }
 
-  const existingRows = db
-    .prepare('SELECT * FROM voter_roll WHERE election_id = ?')
-    .all(election.id);
-  const byExternal = new Map(
-    existingRows.map((row) => [String(row.external_id).toLowerCase(), row])
-  );
-  const byEmail = new Map(existingRows.map((row) => [String(row.email).toLowerCase(), row]));
-  const desiredEmailById = new Map();
-  for (const voter of parsed) {
-    const existing = byExternal.get(voter.externalId.toLowerCase());
-    if (existing) desiredEmailById.set(Number(existing.id), voter.email);
-  }
-  function emailConflict(owner, ownerId, email) {
-    if (!owner || Number(owner.id) === Number(ownerId)) return null;
-    const finalEmail = desiredEmailById.has(Number(owner.id))
-      ? desiredEmailById.get(Number(owner.id))
-      : String(owner.email).toLowerCase();
-    return finalEmail === email ? owner : null;
-  }
-  const additions = [];
-  const updates = [];
-  const unchanged = [];
+  const outcome = transaction((txDb) => {
+    const existingRows = txDb
+      .prepare('SELECT * FROM voter_roll WHERE election_id = ?')
+      .all(election.id);
+    const byExternal = new Map(
+      existingRows.map((row) => [String(row.external_id).toLowerCase(), row])
+    );
+    const byEmail = new Map(existingRows.map((row) => [String(row.email).toLowerCase(), row]));
+    const desiredEmailById = new Map();
+    for (const voter of parsed) {
+      const existing = byExternal.get(voter.externalId.toLowerCase());
+      if (existing) desiredEmailById.set(Number(existing.id), voter.email);
+    }
+    function emailConflict(owner, ownerId, email) {
+      if (!owner || Number(owner.id) === Number(ownerId)) return null;
+      const finalEmail = desiredEmailById.has(Number(owner.id))
+        ? desiredEmailById.get(Number(owner.id))
+        : String(owner.email).toLowerCase();
+      return finalEmail === email ? owner : null;
+    }
+    const additions = [];
+    const updates = [];
+    const unchanged = [];
 
-  for (const voter of parsed) {
-    const existing = byExternal.get(voter.externalId.toLowerCase());
-    if (!existing) {
-      const emailOwner = emailConflict(byEmail.get(voter.email), null, voter.email);
-      if (emailOwner) {
-        return res.status(409).json({
-          error: `The email ${voter.email} is already used by external ID ${emailOwner.external_id}.`
-        });
+    for (const voter of parsed) {
+      const existing = byExternal.get(voter.externalId.toLowerCase());
+      if (!existing) {
+        const emailOwner = emailConflict(byEmail.get(voter.email), null, voter.email);
+        if (emailOwner) {
+          return {
+            status: 409,
+            error: `The email ${voter.email} is already used by external ID ${emailOwner.external_id}.`
+          };
+        }
+        additions.push(voter);
+        continue;
       }
-      additions.push(voter);
-      continue;
+      const emailOwner = emailConflict(byEmail.get(voter.email), existing.id, voter.email);
+      if (emailOwner) {
+        return {
+          status: 409,
+          error: `The email ${voter.email} is already used by external ID ${emailOwner.external_id}.`
+        };
+      }
+      const emailChanged = String(existing.email).toLowerCase() !== voter.email;
+      if (emailChanged && (existing.bound_user_id || existing.round1_used_at || existing.round2_used_at)) {
+        return {
+          status: 409,
+          error: `External ID ${existing.external_id} has already been linked or used. Its email cannot be changed.`
+        };
+      }
+      if (!emailChanged && existing.full_name === voter.fullName) {
+        unchanged.push(existing);
+        continue;
+      }
+      updates.push({ existing, ...voter });
     }
-    const emailOwner = emailConflict(byEmail.get(voter.email), existing.id, voter.email);
-    if (emailOwner) {
-      return res.status(409).json({
-        error: `The email ${voter.email} is already used by external ID ${emailOwner.external_id}.`
-      });
-    }
-    const emailChanged = String(existing.email).toLowerCase() !== voter.email;
-    if (emailChanged && (existing.bound_user_id || existing.round1_used_at || existing.round2_used_at)) {
-      return res.status(409).json({
-        error: `External ID ${existing.external_id} has already been linked or used. Its email cannot be changed.`
-      });
-    }
-    if (!emailChanged && existing.full_name === voter.fullName) {
-      unchanged.push(existing);
-      continue;
-    }
-    updates.push({ existing, ...voter });
-  }
 
-  transaction(() => {
-    db.prepare("UPDATE elections SET voter_mode = 'roll' WHERE id = ?").run(election.id);
-    const parkEmail = db.prepare('UPDATE voter_roll SET email = ? WHERE id = ?');
+    txDb.prepare("UPDATE elections SET voter_mode = 'roll' WHERE id = ?").run(election.id);
+    const parkEmail = txDb.prepare('UPDATE voter_roll SET email = ? WHERE id = ?');
     for (const item of updates) {
       if (String(item.existing.email).toLowerCase() === item.email) continue;
       parkEmail.run(
@@ -1062,7 +1277,7 @@ router.post('/elections/:slug/voter-roll/import', (req, res) => {
         item.existing.id
       );
     }
-    const insert = db.prepare(
+    const insert = txDb.prepare(
       `INSERT INTO voter_roll
         (election_id, external_id, full_name, email, code_hash, created_at, updated_at)
        VALUES (?, ?, ?, ?, ?, ?, ?)`
@@ -1079,7 +1294,7 @@ router.post('/elections/:slug/voter-roll/import', (req, res) => {
         stamp
       );
     }
-    const update = db.prepare(
+    const update = txDb.prepare(
       `UPDATE voter_roll
           SET full_name = ?, email = ?, updated_at = ?
         WHERE id = ?`
@@ -1087,7 +1302,13 @@ router.post('/elections/:slug/voter-roll/import', (req, res) => {
     for (const item of updates) {
       update.run(item.fullName, item.email, nowIso(), item.existing.id);
     }
+    return { status: 200, additions, updates, unchanged };
   });
+
+  if (outcome.status !== 200) {
+    return res.status(outcome.status).json({ error: outcome.error });
+  }
+  const { additions, updates, unchanged } = outcome;
 
   const refreshed = getElectionById(election.id);
   recordAudit(req.user.id, 'voter_roll.imported', {
@@ -1103,10 +1324,15 @@ router.post('/elections/:slug/voter-roll/import', (req, res) => {
 router.post('/elections/:slug/voter-roll/:id/revoke', (req, res) => {
   const election = getElectionBySlug(req.params.slug);
   if (!election) return res.status(404).json({ error: 'Election not found.' });
+  if (election.published) {
+    return res.status(409).json({ error: 'The voter roll cannot change after results are published.' });
+  }
+  const rowId = parsePositiveId(req.params.id);
+  if (!rowId) return res.status(404).json({ error: 'Voter roll entry not found.' });
   const db = getDb();
   const row = db
     .prepare('SELECT * FROM voter_roll WHERE id = ? AND election_id = ?')
-    .get(Number(req.params.id), election.id);
+    .get(rowId, election.id);
   if (!row) return res.status(404).json({ error: 'Voter roll entry not found.' });
   if (!row.revoked_at) {
     db.prepare(
@@ -1127,6 +1353,9 @@ router.post('/elections/:slug/voter-roll/:id/revoke', (req, res) => {
 router.delete('/elections/:slug/voter-roll', (req, res) => {
   const election = getElectionBySlug(req.params.slug);
   if (!election) return res.status(404).json({ error: 'Election not found.' });
+  if (election.published) {
+    return res.status(409).json({ error: 'The voter roll cannot be cleared after results are published.' });
+  }
   const db = getDb();
   const votes = Number(
     db.prepare('SELECT COUNT(*) AS c FROM votes WHERE election_id = ?').get(election.id).c
@@ -1136,8 +1365,10 @@ router.delete('/elections/:slug/voter-roll', (req, res) => {
       error: 'The voter roll cannot be cleared after votes have been cast in this election.'
     });
   }
-  db.prepare('DELETE FROM voter_roll WHERE election_id = ?').run(election.id);
-  db.prepare("UPDATE elections SET voter_mode = 'open' WHERE id = ?").run(election.id);
+  transaction(() => {
+    db.prepare('DELETE FROM voter_roll WHERE election_id = ?').run(election.id);
+    db.prepare("UPDATE elections SET voter_mode = 'open' WHERE id = ?").run(election.id);
+  });
   recordAudit(req.user.id, 'voter_roll.cleared', { electionId: election.id });
   res.json({ ok: true, message: 'Voter roll cleared.' });
 });

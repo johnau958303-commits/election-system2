@@ -65,6 +65,7 @@ CREATE TABLE IF NOT EXISTS elections (
   eligible_group TEXT NOT NULL DEFAULT 'All registered voters',
   voting_rules TEXT NOT NULL DEFAULT '',
   published INTEGER NOT NULL DEFAULT 0 CHECK (published IN (0, 1)),
+  stage_override INTEGER NOT NULL DEFAULT 0 CHECK (stage_override IN (0, 1)),
   created_at TEXT NOT NULL
 );
 
@@ -177,13 +178,18 @@ function migrateSchema(database) {
     ['reviewed_at', 'TEXT'],
     ['reviewed_by', 'INTEGER']
   ]);
-  addColumns(database, 'elections', [['voter_mode', "TEXT NOT NULL DEFAULT 'open'"]]);
+  addColumns(database, 'elections', [
+    ['voter_mode', "TEXT NOT NULL DEFAULT 'open'"],
+    ['stage_override', 'INTEGER NOT NULL DEFAULT 0']
+  ]);
   addColumns(database, 'votes', [['voter_roll_id', 'INTEGER']]);
   const indexes = [
     `CREATE UNIQUE INDEX IF NOT EXISTS idx_candidates_election_user_unique
        ON candidates(election_id, user_id) WHERE user_id IS NOT NULL`,
     `CREATE UNIQUE INDEX IF NOT EXISTS idx_candidates_election_member_unique
        ON candidates(election_id, member_id) WHERE member_id IS NOT NULL`,
+    `CREATE UNIQUE INDEX IF NOT EXISTS idx_candidates_election_member_nocase
+       ON candidates(election_id, lower(member_id)) WHERE member_id IS NOT NULL`,
     `CREATE UNIQUE INDEX IF NOT EXISTS idx_users_email_unique
        ON users(lower(email)) WHERE email IS NOT NULL`,
     `CREATE UNIQUE INDEX IF NOT EXISTS idx_users_google_sub_unique
@@ -196,8 +202,6 @@ function migrateSchema(database) {
       console.warn(`Could not create database index: ${error.message}`);
     }
   }
-  database.exec('UPDATE users SET email_verified = 1 WHERE email_verified = 0');
-  database.exec('DELETE FROM email_verifications');
 }
 
 function initDb() {

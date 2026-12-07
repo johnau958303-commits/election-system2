@@ -31,7 +31,7 @@ Scope: the voter-facing site, the administrator console and the JSON API exposed
 | CSRF against state-changing APIs | Unauthorised vote or admin action | JSON-only bodies, `SameSite=Lax` cookies, Origin/Host check on non-GET requests |
 | Credential stuffing / brute force | Account takeover | scrypt hashes, generic login errors, per-IP/username throttle |
 | Account spam | Provider abuse, denial of service | Per-IP limits on registration |
-| Verification-code brute force | Account takeover | HMAC-SHA256 hashes with a server secret, 15-minute TTL, 5 attempts per code |
+| Verification-code brute force | Account takeover | HMAC-SHA256 hashes with a server secret, 24-hour TTL (invalidated on restart), 5 attempts per code |
 | Voter roll tampering | Ballot stuffing | Only listed email addresses may vote, one vote per round, entries can be removed |
 | Duplicate voting | Incorrect result | `UNIQUE (election_id, round, voter_id)` database constraint |
 | Round or stage bypass | Invalid result | Server-side transition table, round-mode lock, publish guards |

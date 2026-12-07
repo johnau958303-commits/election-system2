@@ -4,7 +4,11 @@ const crypto = require('node:crypto');
 const express = require('express');
 const { getDb, nowIso } = require('../db');
 const {
+  COOKIE_NAME,
   DEMO_MODE,
+  EMAIL_CODE_SECRET,
+  DUMMY_PASSWORD_HASH,
+  DUMMY_PASSWORD_SALT,
   hashPassword,
   verifyPassword,
   parseCookies,
@@ -13,7 +17,8 @@ const {
   clearSessionCookie,
   publicUser,
   requireAuth,
-  throttleLogin,
+  isLoginThrottled,
+  recordFailedLogin,
   resetLoginThrottle,
   throttleAction,
   validatePassword,
@@ -37,7 +42,24 @@ const REGISTRATION_CODE_TTL = REGISTRATION_CODE_TTL_HOURS * 60 * 60 * 1000;
 const REGISTRATION_COOKIE = 'emvs_registration';
 const REGISTRATION_COOKIE_PATH = '/api/auth/register';
 const registrationCodes = new Map();
-const registrationCodeKey = crypto.randomBytes(32);
+const MAX_PENDING_REGISTRATIONS = 5000;
+const registrationCodeKey = crypto
+  .createHmac('sha256', EMAIL_CODE_SECRET)
+  .update(crypto.randomBytes(32))
+  .digest();
+
+function pruneRegistrationCodes(nowMs = Date.now()) {
+  for (const [token, pending] of registrationCodes) {
+    if (pending.expiresAt <= nowMs || pending.attemptsLeft <= 0) {
+      registrationCodes.delete(token);
+    }
+  }
+  while (registrationCodes.size >= MAX_PENDING_REGISTRATIONS) {
+    const oldest = registrationCodes.keys().next();
+    if (oldest.done) break;
+    registrationCodes.delete(oldest.value);
+  }
+}
 
 function registrationCodeHash(token, code) {
   return crypto.createHmac('sha256', registrationCodeKey)
@@ -99,7 +121,7 @@ router.post('/register', async (req, res) => {
   if (!throttleAction('register', req.ip, 30, 60 * 60 * 1000)) return tooManyRequests(res);
   const db = getDb();
   const body = req.body || {};
-  const username = clean(body.username, 30);
+  const username = String(body.username ?? '').trim();
   const password = String(body.password ?? '');
   const confirmPassword = String(body.confirm_password ?? body.confirmPassword ?? '');
   const fullName = clean(body.full_name ?? body.fullName, 80);
@@ -116,7 +138,7 @@ router.post('/register', async (req, res) => {
   if (fullName.length < 2) {
     return res.status(400).json({ error: 'Please enter your full name.' });
   }
-  const emailError = /\p{C}/u.test(rawEmail) ? 'Please enter a valid email address.' : validateEmail(rawEmail);
+  const emailError = validateEmail(rawEmail);
   if (emailError) return res.status(400).json({ error: emailError });
   if (db.prepare('SELECT id FROM users WHERE lower(email) = ?').get(email) ||
       db.prepare('SELECT id FROM users WHERE username = ?').get(username)) {
@@ -127,12 +149,12 @@ router.post('/register', async (req, res) => {
     return tooManyRequests(res);
   }
   const now = Date.now();
+  pruneRegistrationCodes(now);
   for (const [token, pending] of registrationCodes) {
-    if (pending.expiresAt <= now) {
-      registrationCodes.delete(token);
-    } else if (pending.email === email && now - pending.issuedAt < 60 * 1000) {
+    if (pending.email === email && now - pending.issuedAt < 60 * 1000) {
       return res.status(429).json({ error: 'Wait one minute before starting signup again.' });
-    } else if (pending.email === email) {
+    }
+    if (pending.email === email) {
       registrationCodes.delete(token);
     }
   }
@@ -146,11 +168,10 @@ router.post('/register', async (req, res) => {
     expiresAt: now + REGISTRATION_CODE_TTL,
     attemptsLeft: 5
   });
-  res.cookie(REGISTRATION_COOKIE, token, {
-    httpOnly: true, sameSite: 'lax', secure: secureCookie(req),
-    maxAge: REGISTRATION_CODE_TTL, path: REGISTRATION_COOKIE_PATH
-  });
-  console.info('Verification Code : ' + code + ' (' + email + ')');
+  const mode = deliveryMode();
+  if (process.env.NODE_ENV !== 'production' || mode === 'console' || mode === 'test') {
+    console.info('Verification Code : ' + code + ' (' + email + ')');
+  }
   try {
     await sendVerificationEmail({
       to: email,
@@ -160,7 +181,18 @@ router.post('/register', async (req, res) => {
     });
   } catch (mailError) {
     console.error('Failed to dispatch verification email:', mailError.message || mailError);
+    if (mode === 'smtp' || mode === 'resend') {
+      registrationCodes.delete(token);
+      return res.status(503).json({
+        error: 'Could not send the verification email. Please check email settings or try again later.',
+        code: 'EMAIL_DELIVERY_FAILED'
+      });
+    }
   }
+  res.cookie(REGISTRATION_COOKIE, token, {
+    httpOnly: true, sameSite: 'lax', secure: secureCookie(req),
+    maxAge: REGISTRATION_CODE_TTL, path: REGISTRATION_COOKIE_PATH
+  });
   return res.status(202).json({ requiresVerification: true });
 });
 
@@ -172,11 +204,24 @@ router.post('/register/verify', (req, res) => {
   }
   const token = parseCookies(req.headers.cookie || '')[REGISTRATION_COOKIE];
   const pending = registrationCodes.get(token);
-  if (!pending || pending.expiresAt <= Date.now() || pending.attemptsLeft === 0) {
+  if (!pending || pending.expiresAt <= Date.now() || pending.attemptsLeft <= 0) {
+    if (token) registrationCodes.delete(token);
+    res.clearCookie(REGISTRATION_COOKIE, {
+      httpOnly: true, sameSite: 'lax', secure: secureCookie(req), path: REGISTRATION_COOKIE_PATH
+    });
     return res.status(400).json({ error: 'This signup has expired. Return to Create an account to start again.' });
   }
   if (!crypto.timingSafeEqual(pending.codeHash, registrationCodeHash(token, code))) {
     pending.attemptsLeft -= 1;
+    if (pending.attemptsLeft <= 0) {
+      registrationCodes.delete(token);
+      res.clearCookie(REGISTRATION_COOKIE, {
+        httpOnly: true, sameSite: 'lax', secure: secureCookie(req), path: REGISTRATION_COOKIE_PATH
+      });
+      return res.status(400).json({
+        error: 'Too many incorrect codes. Return to Create an account to request a new code.'
+      });
+    }
     return res.status(400).json({ error: 'That verification code is incorrect.' });
   }
   const { username, email, fullName, salt, passwordHash } = pending;
@@ -204,7 +249,7 @@ router.post('/register/verify', (req, res) => {
     httpOnly: true, sameSite: 'lax', secure: secureCookie(req), path: REGISTRATION_COOKIE_PATH
   });
   const session = createSession(row.id);
-  setSessionCookie(res, session);
+  setSessionCookie(res, session, secureCookie(req));
   return res.status(201).json({
     user: publicUser(row),
     requiresVerification: false,
@@ -216,39 +261,53 @@ router.post('/register/verify', (req, res) => {
 router.post('/login', (req, res) => {
   const db = getDb();
   const body = req.body || {};
-  const username = clean(body.username, 30);
+  const username = String(body.username ?? '').trim();
   const password = String(body.password ?? '');
 
   if (!username || !password) {
     return res.status(400).json({ error: 'Enter your username and password.' });
   }
 
-  const row = db.prepare('SELECT * FROM users WHERE username = ?').get(username);
-  if (!row || !verifyPassword(password, row.salt, row.password_hash)) {
+  const throttleKey = `${req.ip}:${username.toLowerCase().slice(0, 60)}`;
+  if (isLoginThrottled(throttleKey)) {
+    return tooManyRequests(res);
+  }
+
+  const row = username.length <= 30
+    ? db.prepare('SELECT * FROM users WHERE username = ?').get(username)
+    : null;
+  if (!row) {
+    verifyPassword(password, DUMMY_PASSWORD_SALT, DUMMY_PASSWORD_HASH);
+    recordFailedLogin(throttleKey);
+    return res.status(401).json({ error: 'Incorrect username or password.' });
+  }
+  if (!verifyPassword(password, row.salt, row.password_hash)) {
+    recordFailedLogin(throttleKey);
     return res.status(401).json({ error: 'Incorrect username or password.' });
   }
   if (!row.email_verified) {
-    db.prepare('UPDATE users SET email_verified = 1 WHERE id = ?').run(row.id);
-    row.email_verified = 1;
+    return res.status(403).json({
+      error: 'Please verify your email address before logging in.',
+      code: 'EMAIL_NOT_VERIFIED'
+    });
   }
 
+  resetLoginThrottle(throttleKey);
   const session = createSession(row.id);
-  setSessionCookie(res, session);
+  setSessionCookie(res, session, secureCookie(req));
   return res.json({ user: publicUser(row) });
 });
 
 router.post('/logout', (req, res) => {
-  const sid = req.headers.cookie
-    ? (req.headers.cookie.match(/emvs_sid=([^;]+)/) || [])[1]
-    : null;
+  const sid = parseCookies(req.headers.cookie || '')[COOKIE_NAME];
   if (sid) {
     try {
-      getDb().prepare('DELETE FROM sessions WHERE id = ?').run(decodeURIComponent(sid));
+      getDb().prepare('DELETE FROM sessions WHERE id = ?').run(sid);
     } catch (_) {
       /* ignore malformed session ids */
     }
   }
-  clearSessionCookie(res);
+  clearSessionCookie(res, secureCookie(req));
   res.json({ ok: true });
 });
 
@@ -262,7 +321,7 @@ router.post('/demo-admin', (req, res) => {
     return res.status(404).json({ error: 'No administrator account is available.' });
   }
   const session = createSession(row.id);
-  setSessionCookie(res, session);
+  setSessionCookie(res, session, secureCookie(req));
   res.json({ user: publicUser(row) });
 });
 
@@ -321,7 +380,7 @@ router.get('/google/callback', async (req, res) => {
     });
     const row = findOrCreateGoogleUser(ticket.getPayload());
     const session = createSession(row.id);
-    setSessionCookie(res, session);
+    setSessionCookie(res, session, secureCookie(req));
     clearState();
     return res.redirect('/');
   } catch (error) {

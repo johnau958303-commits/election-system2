@@ -139,7 +139,7 @@ Key constraints:
 | `server/db.js` | Schema, connection, WAL, foreign keys, transactions, time conversion | `initDb`, `getDb`, `closeDb`, `now`, `nowIso`, `toIso`, `transaction` |
 | `server/auth.js` | Password hashing, sessions, guards, origin checks, validation | `hashPassword`, `verifyPassword`, `hashEmailCode`, `attachUser`, `requireAuth`, `requireAdmin`, `validateEmail` |
 | `server/google.js` | Google OAuth, PKCE, ID-token verification, account linking | `googleConfigured`, `oauthClient`, `pkcePair`, `findOrCreateGoogleUser` |
-| `server/mailer.js` | Optional email delivery helpers (not used by current flows) | `sendVerificationEmail`, `sendVoterCodeEmail`, `testCodeFor` |
+| `server/mailer.js` | Email delivery helpers (SMTP, Resend, console/test fallback) used by two-step signup | `sendVerificationEmail`, `sendVoterCodeEmail`, `testCodeFor` |
 | `server/voter-codes.js` | Reserved code generation and HMAC hashing helpers | `generateVoterCode`, `hashVoterCode`, `normalizeCode` |
 | `server/helpers.js` | Serialization, candidate selection, status derivation, vote counting, result summaries, audit recording | `serializeElection`, `serializeCandidate`, `countVotes`, `resultSummary`, `electionStatus`, `publicElectionBySlug`, `recordAudit` |
 | `server/routes/auth.js` | Registration, login, Google login, logout, session, demo admin | Router |
@@ -200,6 +200,7 @@ Key constraints:
 | `PATCH` | `/api/admin/candidates/:id/status` | Approve, reject, or return |
 | `POST` | `/api/admin/elections/:slug/candidates` | Add an administrator candidate |
 | `PUT` | `/api/admin/candidates/:id` | Edit a candidate |
+| `DELETE` | `/api/admin/candidates/:id` | Delete a candidate before votes are cast |
 | `GET` | `/api/admin/elections/:slug/voter-roll` | List roll entries and usage summary |
 | `POST` | `/api/admin/elections/:slug/voter-roll/import` | Import CSV-derived voters into the email allowlist |
 | `POST` | `/api/admin/elections/:slug/voter-roll/:id/revoke` | Remove a voter from the roll |
