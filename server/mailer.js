@@ -27,8 +27,12 @@ function deliveryMode() {
   if (cfg.emailMode === 'console') return 'console';
   if (cfg.emailMode === 'smtp') return 'smtp';
   if (cfg.emailMode === 'resend') return 'resend';
-  if (cfg.smtpHost || cfg.smtpService || (cfg.smtpUser && cfg.smtpPass)) return 'smtp';
-  if (cfg.resendApiKey) return 'resend';
+  const smtpReady = Boolean(
+    (cfg.smtpUser && cfg.smtpPass) ||
+      (cfg.smtpHost && !cfg.smtpUser && cfg.mailFrom)
+  );
+  if (smtpReady) return 'smtp';
+  if (cfg.resendApiKey && cfg.mailFrom) return 'resend';
   return 'console';
 }
 
@@ -154,15 +158,25 @@ async function deliver({ to, subject, text, html, code, purpose }) {
   return { delivered: true, mode };
 }
 
+function formatDuration(expiresMinutes) {
+  const minutes = Math.max(1, Math.round(Number(expiresMinutes) || 15));
+  if (minutes >= 60 && minutes % 60 === 0) {
+    const hours = minutes / 60;
+    return `${hours} hour${hours === 1 ? '' : 's'}`;
+  }
+  return `${minutes} minute${minutes === 1 ? '' : 's'}`;
+}
+
 async function sendVerificationEmail({ to, code, fullName, expiresMinutes = 15 }) {
   const name = fullName || 'there';
+  const duration = formatDuration(expiresMinutes);
   return deliver({
     to,
     code,
     purpose: 'email-verification',
     subject: 'Verify your election account',
-    text: `Hello ${name},\n\nYour verification code is ${code}. It expires in ${expiresMinutes} minutes.\n\nIf you did not create this account, you can ignore this email.`,
-    html: `<p>Hello ${escapeHtml(name)},</p><p>Your verification code is <strong>${escapeHtml(code)}</strong>. It expires in ${escapeHtml(expiresMinutes)} minutes.</p><p>If you did not create this account, you can ignore this email.</p>`
+    text: `Hello ${name},\n\nYour verification code is ${code}. It expires in ${duration}.\n\nIf you did not create this account, you can ignore this email.`,
+    html: `<p>Hello ${escapeHtml(name)},</p><p>Your verification code is <strong>${escapeHtml(code)}</strong>. It expires in ${escapeHtml(duration)}.</p><p>If you did not create this account, you can ignore this email.</p>`
   });
 }
 

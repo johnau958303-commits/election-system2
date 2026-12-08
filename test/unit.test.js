@@ -10,6 +10,10 @@ const {
   hashPassword,
   verifyPassword,
   hashEmailCode,
+  isLoginThrottled,
+  recordFailedLogin,
+  resetLoginThrottle,
+  LOGIN_MAX_ATTEMPTS,
   validatePassword,
   validateUsername,
   validateEmail
@@ -56,6 +60,8 @@ test('parseContacts accepts objects and valid JSON only', () => {
     instagram: { show: true, value: '@test' }
   });
   assert.deepEqual(parseContacts('{"email":"a@example.com"}'), { email: 'a@example.com' });
+  assert.deepEqual(parseContacts('[]'), {});
+  assert.deepEqual(parseContacts([]), {});
   assert.deepEqual(parseContacts('not-json'), {});
   assert.deepEqual(parseContacts(null), {});
 });
@@ -64,6 +70,7 @@ test('validatePicture accepts safe images and rejects attribute injection', () =
   const safe = validatePicture('https://example.com/photo.png');
   assert.equal(safe.value, 'https://example.com/photo.png');
   assert.equal(validatePicture('data:image/png;base64,AAAA').value, 'data:image/png;base64,AAAA');
+  assert.ok(validatePicture('http://example.com/photo.png').error);
   assert.ok(validatePicture('javascript:alert(1)').error);
   assert.ok(validatePicture('https://example.com/"><img src=x onerror=alert(1)>').error);
   assert.ok(validatePicture('https://user:pass@example.com/photo.png').error);
@@ -136,6 +143,25 @@ test('electionStatus derives lifecycle states from stage and dates', () => {
       electionStatus({ ...base, stage: 'First round', voting_close: '2026-05-31T00:00:00.000Z' }),
       'closed'
     );
+    assert.equal(
+      electionStatus({
+        ...base,
+        stage: 'Voting open',
+        voting_open: '2026-06-10T00:00:00.000Z',
+        stage_override: 1
+      }),
+      'voting_open'
+    );
+    assert.equal(
+      electionStatus({
+        ...base,
+        stage: 'Second round',
+        round2_open: '2026-06-10T00:00:00.000Z',
+        round2_close: '2026-06-15T00:00:00.000Z',
+        stage_override: 1
+      }),
+      'voting_open'
+    );
   } finally {
     if (previous === undefined) delete process.env.ELECTION_NOW;
     else process.env.ELECTION_NOW = previous;
@@ -152,12 +178,36 @@ test('toIso accepts date-only values, full dates and rejects invalid input', () 
 
 test('password and username validation enforce documented limits', () => {
   assert.equal(validatePassword('short'), 'Password must be at least 8 characters.');
+  assert.equal(validatePassword('        '), 'Password cannot consist only of spaces.');
   assert.equal(validatePassword('x'.repeat(129)), 'Password is too long.');
   assert.equal(validatePassword('Password123!'), null);
 
   assert.match(validateUsername('ab'), /3-30 characters/);
   assert.match(validateUsername('bad name'), /3-30 characters/);
   assert.equal(validateUsername('student.one'), null);
+});
+
+test('login throttle blocks after repeated failed attempts and resets on success', () => {
+  const prevNodeEnv = process.env.NODE_ENV;
+  const prevDisable = process.env.DISABLE_RATE_LIMIT;
+  process.env.NODE_ENV = 'development';
+  delete process.env.DISABLE_RATE_LIMIT;
+  const key = `127.0.0.1:throttle-unit-${Date.now()}`;
+  try {
+    assert.equal(isLoginThrottled(key), false);
+    for (let i = 0; i < LOGIN_MAX_ATTEMPTS; i += 1) {
+      assert.equal(isLoginThrottled(key), false);
+      recordFailedLogin(key);
+    }
+    assert.equal(isLoginThrottled(key), true);
+    resetLoginThrottle(key);
+    assert.equal(isLoginThrottled(key), false);
+  } finally {
+    if (prevNodeEnv === undefined) delete process.env.NODE_ENV;
+    else process.env.NODE_ENV = prevNodeEnv;
+    if (prevDisable === undefined) delete process.env.DISABLE_RATE_LIMIT;
+    else process.env.DISABLE_RATE_LIMIT = prevDisable;
+  }
 });
 
 test('password hashes verify only the original password', () => {
@@ -170,6 +220,7 @@ test('email validation requires a plausible address', () => {
   assert.ok(validateEmail(''));
   assert.ok(validateEmail('not-an-email'));
   assert.ok(validateEmail('a@b'));
+  assert.ok(validateEmail('bad\n@example.com'));
   assert.equal(validateEmail('voter@example.com'), null);
 });
 

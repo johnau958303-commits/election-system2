@@ -1,5 +1,7 @@
 'use strict';
 
+require('../server/env').loadEnv();
+
 const fs = require('node:fs');
 const path = require('node:path');
 const { getDb, closeDb } = require('../server/db');

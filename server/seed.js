@@ -1,5 +1,7 @@
 'use strict';
 
+require('./env').loadEnv();
+
 const fs = require('node:fs');
 const { initDb, getDb, closeDb, now, DB_PATH } = require('./db');
 const { hashPassword } = require('./auth');
@@ -80,9 +82,18 @@ const RULES = [
 ];
 
 function hktIso(daysFromNow, hour = 9, minute = 0) {
-  const date = new Date(now().getTime() + daysFromNow * 24 * 60 * 60 * 1000);
-  date.setUTCHours(hour - 8, minute, 0, 0);
-  return date.toISOString();
+  const HKT_OFFSET_MS = 8 * 60 * 60 * 1000;
+  const shifted = new Date(now().getTime() + HKT_OFFSET_MS + daysFromNow * 24 * 60 * 60 * 1000);
+  const utcMs = Date.UTC(
+    shifted.getUTCFullYear(),
+    shifted.getUTCMonth(),
+    shifted.getUTCDate(),
+    hour - 8,
+    minute,
+    0,
+    0
+  );
+  return new Date(utcMs).toISOString();
 }
 
 function seedIfEmpty(db = getDb()) {
@@ -401,13 +412,17 @@ function ensureDemoAccounts(db = getDb()) {
      VALUES (?, ?, ?, ?, ?, ?, 1, ?, ?, ?)`
   );
 
-  const admin = db.prepare('SELECT id FROM users WHERE username = ?').get('admin');
+  const admin = db
+    .prepare("SELECT id FROM users WHERE username = 'admin' OR lower(email) = 'admin@school.example'")
+    .get();
   if (!admin) {
     const { salt, hash } = hashPassword('Admin1234!');
     insertUser.run('admin', hash, salt, 'Election Administrator', null, 'admin@school.example', 'admin', 0, created);
   }
 
-  const student = db.prepare('SELECT id FROM users WHERE username = ?').get('student');
+  const student = db
+    .prepare("SELECT id FROM users WHERE username = 'student' OR lower(email) = 'student@school.example'")
+    .get();
   if (!student) {
     const { salt, hash } = hashPassword('Student1234!');
     insertUser.run('student', hash, salt, 'Demo Student', 'S001', 'student@school.example', 'student', 1, created);

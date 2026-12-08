@@ -13,7 +13,7 @@ Testing can show the presence of defects, not their absence. The plan therefore 
 
 In scope:
 
-- account registration and immediate login, Google login, logout, and sessions;
+- account registration with two-step email verification, login, Google login, logout, and sessions;
 - role-based access control;
 - election creation and editing;
 - nomination submission, editing, review, and approval;
@@ -62,7 +62,7 @@ npm run test:coverage
 - **Boundary value analysis:** password length 8/128, candidate count 1/50, picture size 2 MB, round numbers 1/2.
 - **State transition testing:** election lifecycle transitions and nomination review.
 - **Decision tables:** eligibility, voting window, round, duplicate vote, and candidate approval.
-- **Scenario testing:** register ??login ??vote ??receipt; admin ??create ??review ??count ??publish.
+- **Scenario testing:** register → verify → login → vote → receipt; admin → create → review → count → publish.
 - **Regression testing:** full suite after every change; CI on every push and pull request.
 - **Security testing:** unauthenticated and non-admin access, origin checks, duplicate submission, ineligible voting.
 
@@ -86,7 +86,7 @@ npm run test:coverage
 | T-12 | Review notes, member-ID uniqueness, optimistic conflicts, administrator restrictions | FR-11, FR-12, FR-13, FR-15 |
 | T-13 | Stage transitions enforce the approved-candidate round rule | FR-18, FR-24, UC-06 |
 | T-14 | Email verification is required before login; duplicate emails are blocked; Google is disabled without credentials | FR-01, FR-02 |
-| T-15 | Voter-roll codes bind to the matching account, work once per round, and can be resent/revoked | FR-15, FR-16, FR-17 |
+| T-15 | Voter roll restricts voting to listed emails, links once per round, and supports revocation | FR-15, FR-16, FR-17 |
 | T-16 | Second-round counts include only advanced finalists | FR-18 |
 | T-17 | Zero-vote candidates are not elected when seats exceed votes | FR-19, FR-22 |
 | T-18 | Publishing after the first round of a two-round election is rejected | FR-20, FR-25 |

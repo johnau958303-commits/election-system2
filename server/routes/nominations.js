@@ -106,9 +106,22 @@ function nominationPayload(body) {
   };
 }
 
+const LOCKED_NOMINATION_STAGES = [
+  'First round',
+  'Second round',
+  'Voting open',
+  'Voting closed',
+  'Results published'
+];
+
+function parsePositiveId(value) {
+  const num = Number(value);
+  return Number.isInteger(num) && num > 0 ? num : null;
+}
+
 function nominationWindowOpen(election) {
-  if (election.stage === 'Draft' || election.stage === 'Results published') return false;
-  if (election.stage !== 'Nominations open' && election.stage !== 'Candidate review') return false;
+  if (election.published || election.stage !== 'Nominations open') return false;
+  if (election.stage_override) return true;
   const open = election.nomination_open ? new Date(election.nomination_open) : null;
   const close = election.nomination_close ? new Date(election.nomination_close) : null;
   const current = now();
@@ -160,7 +173,7 @@ router.post('/elections/:slug/nominations', requireAuth, (req, res) => {
   const data = payload.data;
   const memberTaken = db
     .prepare(
-      'SELECT id FROM candidates WHERE election_id = ? AND member_id = ? AND (user_id IS NULL OR user_id != ?)'
+      'SELECT id FROM candidates WHERE election_id = ? AND lower(member_id) = lower(?) AND (user_id IS NULL OR user_id != ?)'
     )
     .get(election.id, data.studentId, req.user.id);
   if (memberTaken) {
@@ -206,6 +219,12 @@ router.post('/elections/:slug/nominations', requireAuth, (req, res) => {
     });
   } catch (error) {
     if (String(error.message).includes('UNIQUE')) {
+      if (String(error.message).toLowerCase().includes('member')) {
+        return res.status(409).json({
+          error: 'That membership or student ID is already used in this election.',
+          code: 'MEMBER_ID_TAKEN'
+        });
+      }
       return res.status(409).json({
         error: 'You have already submitted a nomination for this election. Edit your existing nomination instead.',
         code: 'ALREADY_NOMINATED'
@@ -217,7 +236,9 @@ router.post('/elections/:slug/nominations', requireAuth, (req, res) => {
 
 router.put('/nominations/:id', requireAuth, (req, res) => {
   const db = getDb();
-  const candidate = db.prepare('SELECT * FROM candidates WHERE id = ?').get(Number(req.params.id));
+  const candidateId = parsePositiveId(req.params.id);
+  if (!candidateId) return res.status(404).json({ error: 'Nomination not found.' });
+  const candidate = db.prepare('SELECT * FROM candidates WHERE id = ?').get(candidateId);
   if (!candidate) return res.status(404).json({ error: 'Nomination not found.' });
   if (candidate.user_id !== req.user.id) {
     return res.status(403).json({ error: 'You can only edit your own nomination.' });
@@ -239,14 +260,17 @@ router.put('/nominations/:id', requireAuth, (req, res) => {
   const election = getElectionById(candidate.election_id);
   if (!election) return res.status(404).json({ error: 'Election not found.' });
   const close = election.nomination_close ? new Date(election.nomination_close) : null;
-  if (close && now() > close) {
+  if (!election.stage_override && close && now() > close) {
     return res.status(403).json({
       error: 'The nomination deadline has passed. Your nomination can no longer be edited.',
       code: 'NOMINATION_CLOSED'
     });
   }
-  if (election.stage === 'Results published') {
-    return res.status(403).json({ error: 'This election has finished.' });
+  if (election.published || LOCKED_NOMINATION_STAGES.includes(election.stage)) {
+    return res.status(403).json({
+      error: 'Nominations can no longer be edited once voting has started.',
+      code: 'NOMINATION_CLOSED'
+    });
   }
   if (!allowSubmission(`${req.ip}:${req.user.id}`)) {
     return res
@@ -259,7 +283,7 @@ router.put('/nominations/:id', requireAuth, (req, res) => {
   const data = payload.data;
   const memberTaken = db
     .prepare(
-      'SELECT id FROM candidates WHERE election_id = ? AND member_id = ? AND id != ?'
+      'SELECT id FROM candidates WHERE election_id = ? AND lower(member_id) = lower(?) AND id != ?'
     )
     .get(election.id, data.studentId, candidate.id);
   if (memberTaken) {
@@ -268,25 +292,35 @@ router.put('/nominations/:id', requireAuth, (req, res) => {
       .json({ error: 'That membership or student ID is already used in this election.', code: 'MEMBER_ID_TAKEN' });
   }
 
-  db.prepare(
-    `UPDATE candidates
-        SET name = ?, initials = ?, tag = ?, bio = ?, manifesto = ?, portfolio = ?, picture = ?,
-            contacts = ?, member_id = ?, status = 'pending', review_note = NULL,
-            reviewed_at = NULL, reviewed_by = NULL, updated_at = ?
-      WHERE id = ? AND status = 'pending'`
-  ).run(
-    data.name,
-    data.initials,
-    data.campaign,
-    data.introduction,
-    JSON.stringify(data.manifesto),
-    data.portfolio,
-    data.picture,
-    JSON.stringify(data.contacts),
-    data.studentId,
-    nowIso(),
-    candidate.id
-  );
+  try {
+    db.prepare(
+      `UPDATE candidates
+          SET name = ?, initials = ?, tag = ?, bio = ?, manifesto = ?, portfolio = ?, picture = ?,
+              contacts = ?, member_id = ?, status = 'pending', review_note = NULL,
+              reviewed_at = NULL, reviewed_by = NULL, updated_at = ?
+        WHERE id = ? AND status = 'pending'`
+    ).run(
+      data.name,
+      data.initials,
+      data.campaign,
+      data.introduction,
+      JSON.stringify(data.manifesto),
+      data.portfolio,
+      data.picture,
+      JSON.stringify(data.contacts),
+      data.studentId,
+      nowIso(),
+      candidate.id
+    );
+  } catch (error) {
+    if (String(error.message).includes('UNIQUE')) {
+      return res.status(409).json({
+        error: 'That membership or student ID is already used in this election.',
+        code: 'MEMBER_ID_TAKEN'
+      });
+    }
+    throw error;
+  }
 
   const row = db.prepare('SELECT * FROM candidates WHERE id = ?').get(candidate.id);
   if (!row || row.status !== 'pending') {

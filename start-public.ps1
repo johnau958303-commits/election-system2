@@ -141,9 +141,11 @@ try {
   Write-Host $publicUrl -ForegroundColor Yellow
   Write-Host ''
   Write-Host 'The link has been copied to your clipboard.' -ForegroundColor Green
-  Write-Host 'Demo accounts:' -ForegroundColor Cyan
-  Write-Host '  Administrator: admin   / Admin1234!' -ForegroundColor Cyan
-  Write-Host '  Student Voter: student / Student1234!' -ForegroundColor Cyan
+  if ($env:NODE_ENV -ne 'production') {
+    Write-Host 'Demo accounts:' -ForegroundColor Cyan
+    Write-Host '  Administrator: admin   / Admin1234!' -ForegroundColor Cyan
+    Write-Host '  Student Voter: student / Student1234!' -ForegroundColor Cyan
+  }
   Write-Host ''
   Write-Host 'Cloudflare may take up to a minute to activate the link. Refresh it shortly.' -ForegroundColor DarkGray
   Write-Host 'Keep this window open. Press Ctrl+C to stop sharing.' -ForegroundColor Cyan

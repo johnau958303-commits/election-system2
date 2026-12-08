@@ -92,8 +92,19 @@ function createApp() {
 
   app.use((error, req, res, next) => {
     if (res.headersSent) return next(error);
+    const isApi = req.path.startsWith('/api');
+    if (error.type === 'entity.parse.failed' || (error instanceof SyntaxError && error.status === 400)) {
+      return isApi
+        ? res.status(400).json({ error: 'Invalid JSON request body.', code: 'INVALID_JSON' })
+        : res.status(400).type('text').send('Invalid request body.');
+    }
+    if (error.type === 'entity.too.large' || error.status === 413) {
+      return isApi
+        ? res.status(413).json({ error: 'Request payload is too large.', code: 'PAYLOAD_TOO_LARGE' })
+        : res.status(413).type('text').send('Request payload is too large.');
+    }
     console.error(error);
-    if (req.path.startsWith('/api')) {
+    if (isApi) {
       return res.status(500).json({ error: 'An unexpected server error occurred.' });
     }
     res.status(500).type('text').send('An unexpected server error occurred.');

@@ -27,14 +27,33 @@ function withResult(row) {
   return election;
 }
 
+const LOCKED_NOMINATION_STAGES = [
+  'First round',
+  'Second round',
+  'Voting open',
+  'Voting closed',
+  'Results published'
+];
+
+function visibleToUser(row, user) {
+  if (!row) return false;
+  if (row.stage === 'Draft' && user?.role !== 'admin') return false;
+  return true;
+}
+
 router.get('/elections', (req, res) => {
-  const rows = getDb().prepare('SELECT * FROM elections ORDER BY id').all();
+  const rows =
+    req.user?.role === 'admin'
+      ? getDb().prepare('SELECT * FROM elections ORDER BY id').all()
+      : getDb().prepare("SELECT * FROM elections WHERE stage != 'Draft' ORDER BY id").all();
   res.json({ elections: rows.map(withResult) });
 });
 
 router.get('/elections/:slug', (req, res) => {
   const row = getElectionBySlug(req.params.slug);
-  if (!row) return res.status(404).json({ error: 'Election not found.', code: 'NOT_FOUND' });
+  if (!visibleToUser(row, req.user)) {
+    return res.status(404).json({ error: 'Election not found.', code: 'NOT_FOUND' });
+  }
   const election = withResult(row);
   const round = currentRoundForElection(row);
   res.json({
@@ -46,7 +65,9 @@ router.get('/elections/:slug', (req, res) => {
 
 router.get('/elections/:slug/candidates', (req, res) => {
   const row = getElectionBySlug(req.params.slug);
-  if (!row) return res.status(404).json({ error: 'Election not found.', code: 'NOT_FOUND' });
+  if (!visibleToUser(row, req.user)) {
+    return res.status(404).json({ error: 'Election not found.', code: 'NOT_FOUND' });
+  }
   let round = Number(req.query.round || 1);
   if (![1, 2].includes(round)) round = 1;
   if (round === 2 && row.round_mode !== 'two') {
@@ -149,8 +170,9 @@ router.get('/nominations/mine', requireAuth, (req, res) => {
   const deadline = electionRow.nomination_close ? new Date(electionRow.nomination_close) : null;
   const canEdit =
     row.status === 'pending' &&
-    electionRow.stage !== 'Results published' &&
-    (!deadline || now() <= deadline);
+    !electionRow.published &&
+    !LOCKED_NOMINATION_STAGES.includes(electionRow.stage) &&
+    (Boolean(electionRow.stage_override) || !deadline || now() <= deadline);
   res.json({
     candidate: serializeCandidate(row, { includeReview: true }),
     election: serializeElection(electionRow),
@@ -160,8 +182,11 @@ router.get('/nominations/mine', requireAuth, (req, res) => {
 
 router.get('/status', requireAuth, (req, res) => {
   const db = getDb();
-  const electionRow = getElectionBySlug(req.query.election || 'student-council');
-  if (!electionRow) {
+  let electionRow = req.query.election
+    ? getElectionBySlug(req.query.election)
+    : getElectionBySlug('student-council') ||
+      db.prepare("SELECT * FROM elections WHERE stage != 'Draft' ORDER BY id LIMIT 1").get();
+  if (!visibleToUser(electionRow, req.user)) {
     return res.status(404).json({ error: 'Election not found.' });
   }
   const election = serializeElection(electionRow);
@@ -179,28 +204,64 @@ router.get('/status', requireAuth, (req, res) => {
     electionRow.voter_mode === 'roll'
       ? db
           .prepare(
-            `SELECT id FROM voter_roll
-              WHERE election_id = ? AND lower(email) = lower(?) AND revoked_at IS NULL`
+            `SELECT * FROM voter_roll
+              WHERE election_id = ? AND lower(email) = lower(?)`
           )
           .get(electionRow.id, req.user.email || '')
       : null;
-  const onRoll = electionRow.voter_mode !== 'roll' || Boolean(rollEntry);
-  const reason =
-    !req.user.isEligible || !onRoll
-      ? 'NOT_ELIGIBLE'
-      : vote
-        ? 'ALREADY_VOTED'
-        : status === 'closed' || status === 'published'
-          ? 'VOTING_CLOSED'
-          : status === 'upcoming' || status === 'nominations_open' || status === 'candidate_review' || status === 'draft'
-            ? 'VOTING_NOT_OPEN'
-            : 'ELIGIBLE';
+
+  let rollStatus = 'not_required';
+  let onRoll = true;
+  if (electionRow.voter_mode === 'roll') {
+    if (!rollEntry) {
+      rollStatus = 'not_listed';
+      onRoll = false;
+    } else if (rollEntry.revoked_at) {
+      rollStatus = 'revoked';
+      onRoll = false;
+    } else if (rollEntry.bound_user_id && Number(rollEntry.bound_user_id) !== Number(req.user.id)) {
+      rollStatus = 'bound_other';
+      onRoll = false;
+    } else {
+      rollStatus = 'ok';
+      onRoll = true;
+    }
+  }
+
+  let reason;
+  if (req.user.role === 'admin') {
+    reason = 'ADMIN_CANNOT_VOTE';
+  } else if (!req.user.isEligible) {
+    reason = 'NOT_ELIGIBLE';
+  } else if (rollStatus === 'not_listed') {
+    reason = 'NOT_ON_VOTER_ROLL';
+  } else if (rollStatus === 'revoked') {
+    reason = 'VOTER_ROLL_REVOKED';
+  } else if (rollStatus === 'bound_other') {
+    reason = 'VOTER_ROLL_BOUND_TO_OTHER_ACCOUNT';
+  } else if (vote) {
+    reason = 'ALREADY_VOTED';
+  } else if (status === 'closed' || status === 'published') {
+    reason = 'VOTING_CLOSED';
+  } else if (
+    status === 'upcoming' ||
+    status === 'nominations_open' ||
+    status === 'candidate_review' ||
+    status === 'draft'
+  ) {
+    reason = 'VOTING_NOT_OPEN';
+  } else {
+    reason = 'ELIGIBLE';
+  }
+
   res.json({
     user: req.user,
     election,
+    round: currentRound,
     status,
     reason,
-    onVoterRoll: electionRow.voter_mode === 'roll' ? Boolean(rollEntry) : true,
+    onVoterRoll: onRoll,
+    rollStatus,
     requiresVoterCode: false,
     myVote: vote
       ? {
